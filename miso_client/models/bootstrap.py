@@ -2,8 +2,9 @@
 
 from __future__ import annotations
 
+import re
 from abc import ABC, abstractmethod
-from typing import Callable, Literal, Optional, Tuple
+from typing import Callable, Iterable, Literal, Optional, Tuple
 
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -37,13 +38,37 @@ SAFE_ERROR_CODES = frozenset(
 )
 
 
-class BootstrapError(MisoClientError):
-    """Safe bootstrap failure with a fixed category and no transport payload."""
+# One transport try: an HTTP status or an exception class as `<root module>.<ClassName>`.
+TRY_OUTCOME_PATTERN = re.compile(
+    r"^(http-[1-5][0-9]{2}|[A-Za-z_][A-Za-z0-9_]*\.[A-Za-z_][A-Za-z0-9_]*)$"
+)
+# A fetch is at most two exchanges (mint, snapshot) of three tries each; the budget running out
+# can name a seventh, so the last six are kept.
+MAX_TRY_OUTCOMES = 6
 
-    def __init__(self, code: str, status_code: Optional[int] = None):
+
+class BootstrapError(MisoClientError):
+    """Safe bootstrap failure with a fixed category and no transport payload.
+
+    `try_outcomes` names each transport try of the failed fetch, in order: `http-<status>` or the
+    exception class. Past six tries the last six are kept, so the final cause stays. Only entries
+    matching the token pattern are kept, so it never holds a message, a URL or a value.
+    """
+
+    def __init__(
+        self,
+        code: str,
+        status_code: Optional[int] = None,
+        try_outcomes: Iterable[object] = (),
+    ):
         code = code if code in SAFE_ERROR_CODES else "operation-failed"
         super().__init__("Secret runtime operation failed: " + code, status_code=status_code)
         self.code = code
+        self.try_outcomes: Tuple[str, ...] = tuple(
+            entry
+            for entry in try_outcomes
+            if isinstance(entry, str) and TRY_OUTCOME_PATTERN.match(entry)
+        )[-MAX_TRY_OUTCOMES:]
 
 
 class ApplicationTokenProvider(ABC):
