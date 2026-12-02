@@ -138,3 +138,24 @@ def test_an_entry_outside_the_pattern_is_never_kept():
         "temporarily-unavailable", try_outcomes=["http-503", "https://miso.test/x", SECRET]
     )
     assert error.try_outcomes == ("http-503",)
+
+
+def test_past_six_tries_the_last_six_are_kept_so_the_final_cause_stays():
+    tries = ["http-503", "http-502", "http-201", "http-503", "http-503", "http-504"]
+    error = BootstrapError(
+        "temporarily-unavailable", try_outcomes=tries + ["builtins.TimeoutError"]
+    )
+    assert error.try_outcomes == tuple(tries[1:]) + ("builtins.TimeoutError",)
+
+
+async def test_each_fetch_names_only_its_own_tries():
+    def handler(request):
+        raise httpx.ConnectError("connection refused", request=request)
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler), trust_env=False) as client:
+        broker = BrokerTransport(ENDPOINT, "client", SECRET, client)
+        with patch.object(bootstrap_transport.asyncio, "sleep", AsyncMock()):
+            for _ in range(2):
+                with pytest.raises(BootstrapError) as raised:
+                    await broker.fetch()
+                assert raised.value.try_outcomes == ("httpx.ConnectError",) * 3
