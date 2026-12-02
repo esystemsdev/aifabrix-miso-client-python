@@ -42,7 +42,8 @@ SAFE_ERROR_CODES = frozenset(
 TRY_OUTCOME_PATTERN = re.compile(
     r"^(http-[1-5][0-9]{2}|[A-Za-z_][A-Za-z0-9_]*\.[A-Za-z_][A-Za-z0-9_]*)$"
 )
-# A fetch is at most two exchanges (mint, snapshot) of three tries each.
+# A fetch is at most two exchanges (mint, snapshot) of three tries each; the budget running out
+# can name a seventh, so the last six are kept.
 MAX_TRY_OUTCOMES = 6
 
 
@@ -50,8 +51,8 @@ class BootstrapError(MisoClientError):
     """Safe bootstrap failure with a fixed category and no transport payload.
 
     `try_outcomes` names each transport try of the failed fetch, in order: `http-<status>` or the
-    exception class. Only entries matching the token pattern are kept, so it never holds a
-    message, a URL or a value.
+    exception class. Past six tries the last six are kept, so the final cause stays. Only entries
+    matching the token pattern are kept, so it never holds a message, a URL or a value.
     """
 
     def __init__(
@@ -67,7 +68,7 @@ class BootstrapError(MisoClientError):
             entry
             for entry in try_outcomes
             if isinstance(entry, str) and TRY_OUTCOME_PATTERN.match(entry)
-        )[:MAX_TRY_OUTCOMES]
+        )[-MAX_TRY_OUTCOMES:]
 
 
 class ApplicationTokenProvider(ABC):
