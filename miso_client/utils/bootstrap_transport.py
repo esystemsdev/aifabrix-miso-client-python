@@ -12,11 +12,21 @@ from typing import Optional
 import httpx
 from pydantic import SecretStr
 
-from ..models.bootstrap import BootstrapError
+from ..models.bootstrap import TRY_OUTCOME_PATTERN, BootstrapError
 from .bootstrap_credentials import parse_minted_token, validate_credentials, validate_http_client
 from .bootstrap_snapshot import MAX_BODY, SnapshotClock
 
 RETRY_STATUS = {429, 502, 503, 504}
+TRY_SECONDS = 5
+FETCH_BUDGET_SECONDS = 30
+_OTHER_TOKEN = "other.Exception"
+
+
+def try_outcome_token(error: BaseException) -> str:
+    """Name a failed try by its exception class only: `<root module>.<ClassName>`."""
+    kind = type(error)
+    token = f"{kind.__module__.split('.')[0]}.{kind.__name__}"
+    return token if TRY_OUTCOME_PATTERN.match(token) else _OTHER_TOKEN
 
 
 def _tls_failure(error: BaseException) -> bool:
@@ -73,6 +83,7 @@ class BrokerTransport:
         self._mint_deadline = 0.0
         self._snapshot_clock: Optional[SnapshotClock] = None
         self._closed = False
+        self._outcomes: list[str] = []
         self._owned = http_client is None
         self.client = http_client or httpx.AsyncClient(
             timeout=5, follow_redirects=False, trust_env=False
@@ -96,12 +107,17 @@ class BrokerTransport:
     async def fetch(self) -> bytes:
         """Fetch within a total budget, sanitizing every transport error."""
         failure: Optional[BootstrapError] = None
+        self._outcomes = []
         try:
-            return await asyncio.wait_for(self._fetch(), timeout=30)
+            return await asyncio.wait_for(self._fetch(), timeout=FETCH_BUDGET_SECONDS)
         except BootstrapError as error:
-            failure = BootstrapError(error.code, error.status_code)
-        except Exception:
-            failure = BootstrapError("temporarily-unavailable")
+            failure = BootstrapError(error.code, error.status_code, self._outcomes)
+        except Exception as error:
+            # The budget running out, or an error no try caught: named once, by class only.
+            token = try_outcome_token(error)
+            if not self._outcomes or self._outcomes[-1] != token:
+                self._outcomes.append(token)
+            failure = BootstrapError("temporarily-unavailable", None, self._outcomes)
         raise failure
 
     async def _fetch(self) -> bytes:
@@ -126,10 +142,12 @@ class BrokerTransport:
     async def _attempt(self, mint: bool, attempt: int) -> tuple[Optional[bytes], float]:
         retry = False
         try:
-            return await asyncio.wait_for(self._request(mint, attempt), timeout=5)
+            return await asyncio.wait_for(self._request(mint, attempt), timeout=TRY_SECONDS)
         except httpx.NetworkError as error:
+            self._outcomes.append(try_outcome_token(error))
             retry = not _tls_failure(error)
-        except (httpx.TimeoutException, asyncio.TimeoutError):
+        except (httpx.TimeoutException, asyncio.TimeoutError) as error:
+            self._outcomes.append(try_outcome_token(error))
             retry = True
         if not retry:
             raise BootstrapError("transport-error")
@@ -181,6 +199,7 @@ class BrokerTransport:
     async def _read_response(
         self, response: httpx.Response, expected: int, attempt: int
     ) -> tuple[Optional[bytes], float]:
+        self._outcomes.append(f"http-{response.status_code}")
         if response.status_code in (401, 403):
             raise BootstrapError("authorization-denied", response.status_code)
         if response.status_code in RETRY_STATUS:
