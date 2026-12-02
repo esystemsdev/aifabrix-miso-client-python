@@ -7,6 +7,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [5.2.4] - 2026-12-02
+
+### Added
+
+- `BootstrapError.try_outcomes` names each transport try of a failed bootstrap fetch, in
+  order (past six, the last six): `http-<status>` or the exception class as
+  `<root module>.<ClassName>` (for example `httpx.ConnectError`, `builtins.TimeoutError`). An application can now tell a
+  refused connection from a timeout, a TLS failure or an HTTP answer. Only entries matching that
+  fixed pattern are kept, so the field never holds a message, a URL or a value; it is `()` for
+  errors that made no try.
+
 ## [5.2.3] - 2026-11-12
 
 ### Fixed
