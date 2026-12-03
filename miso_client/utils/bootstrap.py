@@ -10,6 +10,7 @@ import httpx
 
 from ..models.bootstrap import BootstrapError
 from ..models.config import MisoClientConfig
+from ..models.managed_identity import ManagedIdentityOptions
 from .bootstrap_credentials import validate_settings
 from .bootstrap_runtime import SecretsRuntime
 from .bootstrap_transport import BrokerTransport
@@ -52,11 +53,15 @@ async def _initialize_credentials(
 async def init_secrets(
     *,
     http_client: Optional[httpx.AsyncClient] = None,
+    managed_identity: bool = False,
+    managed_identity_options: Optional[ManagedIdentityOptions] = None,
 ) -> SecretsRuntime:
     """Initialize local secrets or an explicitly enabled client-credential runtime.
 
     Args:
         http_client: Optional broker client with trust_env=False and no event hooks; caller-owned.
+        managed_identity: Acquire a certificate-bound Keycloak token for controller requests.
+        managed_identity_options: Protected TLS material and issuer settings for managed mode.
 
     Returns:
         An initialized client and secret accessors with awaitable close.
@@ -64,6 +69,10 @@ async def init_secrets(
     Raises:
         BootstrapError: Configuration, authentication or initialization failed.
     """
+    if managed_identity:
+        if http_client is not None:
+            raise BootstrapError("invalid-bootstrap-http-client")
+        return await _initialize_runtime("managed-identity", None, managed_identity_options)
     mode = os.environ.get("MISO_AUTH_MODE", "local")
     if mode not in ("local", "client-credentials"):
         raise BootstrapError("invalid-auth-mode")
@@ -73,6 +82,7 @@ async def init_secrets(
 async def _initialize_runtime(
     mode: str,
     http_client: Optional[httpx.AsyncClient],
+    managed_options: Optional[ManagedIdentityOptions] = None,
 ) -> SecretsRuntime:
     """Clean up partially initialized runtimes without retaining raw errors."""
     runtime = SecretsRuntime()
@@ -80,6 +90,8 @@ async def _initialize_runtime(
     try:
         if mode == "local":
             await _initialize_local(runtime)
+        elif mode == "managed-identity":
+            await _initialize_managed_identity(runtime, managed_options)
         else:
             await _initialize_credentials(runtime, http_client)
         return runtime
@@ -92,3 +104,19 @@ async def _initialize_runtime(
         failure = BootstrapError("initialization-failed")
     await runtime.close()
     raise failure
+
+
+async def _initialize_managed_identity(
+    runtime: SecretsRuntime, options: Optional[ManagedIdentityOptions]
+) -> None:
+    """Read managed configuration using the same OAuth transport later used for API calls."""
+    config = MisoClientConfig(
+        controller_url=os.environ.get("MISO_CONTROLLER_URL", ""),
+        client_id=os.environ.get("MISO_CLIENTID", ""),
+        managed_identity=True,
+        managed_identity_options=options,
+        runtime_guard=runtime.ensure_active,
+    )
+    await runtime.initialize_client(config)
+    await runtime.refresh()
+    runtime.start_refresh()

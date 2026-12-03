@@ -11,6 +11,7 @@ from ..api.types.auth_types import (
     TokenExchangeResponse,
     ValidateClientTokenResponse,
 )
+from ..errors import AuthenticationError
 from ..models.config import AuthResult, AuthStrategy, UserInfo
 from ..services.auth_flow_helpers import (
     exchange_delegated_token,
@@ -241,6 +242,11 @@ class AuthService:
             params = {"redirect": redirect}
             if state:
                 params["state"] = state
+            if self.config.managed_identity is True:
+                result: Dict[str, Any] = await self.http_client.get(
+                    "/api/v1/auth/login", params=params, anonymous=True
+                )
+                return result
             return await self.http_client.get("/api/v1/auth/login", params=params)  # type: ignore
         except Exception as error:
             self._log_error("Login failed", error)
@@ -417,6 +423,8 @@ class AuthService:
         self, token: str, *, send_as_header: bool = False
     ) -> ValidateClientTokenResponse:
         """Validate application token (x-client-token) with caching."""
+        if self.config.managed_identity is True:
+            raise AuthenticationError("Legacy token operations are unavailable in managed mode")
         cache_key = get_client_token_validation_cache_key(token)
         cached = await self._get_cached_client_token_validation(cache_key)
         if cached is not None:

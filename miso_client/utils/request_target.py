@@ -46,13 +46,18 @@ def origin_of(url: Any) -> Optional[Origin]:
 class RequestTarget:
     """Classify request URLs against the configured controller origins."""
 
-    def __init__(self, config: MisoClientConfig) -> None:
+    def __init__(self, config: MisoClientConfig, *, pin_controller: bool = False) -> None:
         self._origins: Set[Origin] = set()
-        for candidate in (
-            config.controller_url,
-            getattr(config, "controllerPrivateUrl", None),
-            getattr(config, "controllerPublicUrl", None),
-        ):
+        candidates = (
+            (config.controller_url,)
+            if pin_controller
+            else (
+                config.controller_url,
+                getattr(config, "controllerPrivateUrl", None),
+                getattr(config, "controllerPublicUrl", None),
+            )
+        )
+        for candidate in candidates:
             origin = origin_of(candidate)
             if origin is not None:
                 self._origins.add(origin)

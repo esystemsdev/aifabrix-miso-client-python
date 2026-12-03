@@ -86,6 +86,8 @@ class MisoClient(SessionCookieMixin):
         """Initialize the client (connect to Redis if configured)."""
         if self.initialized:
             return
+        if self.config.managed_identity is True:
+            self.http_client.get_internal_client().validate_managed_credentials()
         try:
             await self.redis.connect()
         except Exception:

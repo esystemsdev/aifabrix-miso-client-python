@@ -1,0 +1,42 @@
+{
+  "managedIdentity": true,
+  "cacheScope": {
+    "issuer": "https://keycloak.example.test/realms/miso",
+    "clientId": "fixture-workload",
+    "audience": "miso-controller",
+    "authenticationMode": "tls_client_auth",
+    "certificateThumbprint": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+  },
+  "acquisition": {
+    "request": {
+      "method": "POST",
+      "url": "https://keycloak.example.test/realms/miso/protocol/openid-connect/token",
+      "contentType": "application/x-www-form-urlencoded",
+      "form": {
+        "grant_type": "client_credentials",
+        "client_id": "fixture-workload"
+      }
+    },
+    "response": {
+      "status": 200,
+      "body": {
+        "access_token": "fixture-access-token",
+        "token_type": "Bearer",
+        "expires_in": 90
+      }
+    }
+  },
+  "resourceRequest": {
+    "method": "POST",
+    "path": "/api/v1/auth/bootstrap",
+    "headers": {
+      "Authorization": "Bearer fixture-access-token"
+    }
+  },
+  "denial": {
+    "body": {
+      "error": "invalid_client"
+    },
+    "retryWithLegacyIssuer": false
+  }
+}

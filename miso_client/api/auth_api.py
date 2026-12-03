@@ -7,7 +7,7 @@ from typing import Any, Optional, cast
 
 import httpx
 
-from ..errors import MisoClientError
+from ..errors import AuthenticationError, MisoClientError
 from ..models.config import AuthStrategy
 from ..utils.controller_url_resolver import resolve_controller_url
 from ..utils.http_client import HttpClient
@@ -80,7 +80,12 @@ class AuthApi:
         if state:
             params["state"] = state
 
-        response = await self.http_client.get(self.LOGIN_ENDPOINT, params=params)
+        if self.http_client.config.managed_identity is True:
+            response = await self.http_client.get(
+                self.LOGIN_ENDPOINT, params=params, anonymous=True
+            )
+        else:
+            response = await self.http_client.get(self.LOGIN_ENDPOINT, params=params)
         return LoginResponse(**response)
 
     async def validate_token(
@@ -140,6 +145,8 @@ class AuthApi:
             MisoClientError: If request fails (400 token missing, 401 invalid/expired)
 
         """
+        if self.http_client.config.managed_identity is True:
+            raise AuthenticationError("Legacy token operations are unavailable in managed mode")
         base_url = resolve_controller_url(self.http_client.config)
         headers: dict[str, str] = {"Content-Type": "application/json"}
         if send_as_header:

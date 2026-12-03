@@ -22,6 +22,11 @@ platform:
     next: "3.15"
     packageFloor: ">=3.11"
     supported: ["3.11", "3.12", "3.13", "3.14"]
+  go:
+    version: "1.27.4"
+    goModFloor: "1.26.0"
+    linuxAmd64Sha256: "7226736c2339719cda28fbf3a54d71aa63bcefe376e98cef00034268dab24840"
+    linuxArm64Sha256: "3392582988a273a87ab5043ee1b2c9c17a2c3c00580bf9326c47a2e0aaaeac92"
   packageManager: "pnpm@12.11.2"
   pnpmVersion: "12.11.2"
   lockfileVersion: "9.0"
@@ -207,7 +212,7 @@ profiles:
       - { id: package-manager, file: package.json, format: json, path: packageManager, expectedFrom: platform.packageManager }
       - { id: node-types, file: package.json, format: json, path: devDependencies.@types/node, operator: sameMajorFloor, expectedFrom: platform.node.typesCurrent }
       - { id: azure-identity-floor, file: package.json, format: json, path: dependencies.@azure/identity, operator: versionFloor, expectedFrom: platform.dependencies.azureIdentity }
-      - { id: minimatch-override, file: pnpm-workspace.yaml, format: yaml, path: "overrides.@typescript-eslint/typescript-estree>minimatch", expected: "9.0.9" }
+      - { id: minimatch-override, file: pnpm-workspace.yaml, format: yaml, path: "overrides.minimatch@9", expected: "11.0.1" }
       - { id: yaml-parser, file: package.json, format: json, path: devDependencies.js-yaml, expectedFrom: platform.parsers.yamlDefault }
       - { id: release-age, file: pnpm-workspace.yaml, format: yaml, path: minimumReleaseAge, expectedFrom: platform.minimumReleaseAge }
       - { id: reviewed-build-policy, file: pnpm-workspace.yaml, format: yaml, path: allowBuilds, operator: exists }
@@ -307,12 +312,15 @@ profiles:
       - id: ci-ui-required
         file: .github/workflows/enterprise-deployment.yml
         format: yaml
-        path: "jobs.test.steps[12].run"
-        expected: |
-          make ui-lint
-          make ui-typecheck
-          make ui-test
-          make ui-build
+        path: jobs.test.steps
+        operator: containsAll
+        expected:
+          - name: Required Node 24 UI validation
+            run: |
+              make ui-lint
+              make ui-typecheck
+              make ui-test
+              make ui-build
       - { id: ci-security-needs-current, file: .github/workflows/enterprise-deployment.yml, format: yaml, path: jobs.security-scan.needs, expected: test }
       - { id: ci-docker-needs-current, file: .github/workflows/enterprise-deployment.yml, format: yaml, path: jobs.docker-test.needs, expected: test }
       - { id: ci-python-current-scoped, file: .github/workflows/enterprise-deployment.yml, format: yaml, path: "jobs.test.steps[1].with.python-version", expected: "3.14" }
@@ -408,7 +416,7 @@ profiles:
   setup:
     role: mixed-node-applications-and-package
     canonicalSiblingRoot: ../aifabrix-miso
-    requiredFiles: [.nvmrc, package.json, pnpm-lock.yaml, pnpm-workspace.yaml, builder-server/package.json, server-setup/package.json, builder/builder-server/Dockerfile, server-setup/assets/setup-install-init.sh, server-setup/assets/setup-dev-server-no-node.sh, .github/workflows/platform-ci.yml, .github/dependabot.yml]
+    requiredFiles: [.nvmrc, package.json, pnpm-lock.yaml, pnpm-workspace.yaml, builder-server/package.json, server-setup/package.json, builder/builder-server/Dockerfile, server-setup/assets/setup-install-init.sh, server-setup/assets/setup-dev-server-no-node.sh, server-setup/assets/aifabrix-install-go.sh, .github/workflows/platform-ci.yml, .github/dependabot.yml]
     ownerEvidence: [full repository gate on Node 24, server-setup packed and native SQLite proof on Node 24, unsupported-host rejection ordering regression tests, private-source provenance applicability decision]
     checks:
       - { id: node-current, file: .nvmrc, format: text, operator: matches, expected: "^24\\.22\\.1\\s*$" }
@@ -424,6 +432,10 @@ profiles:
       - { id: docker-runtime, file: builder/builder-server/Dockerfile, format: dockerfile, operator: matches, expected: "FROM node:24\\.22\\.0-slim@sha256:91acba91b842bec0bf7ea6f5e09c644c7ccad72c4996ed9616d861d1c7cd60d4 AS runtime" }
       - { id: fresh-host-node24, file: server-setup/assets/setup-install-init.sh, format: text, operator: includes, expected: setup_24.x }
       - { id: dev-host-node24, file: server-setup/assets/setup-dev-server-no-node.sh, format: text, operator: includes, expected: setup_24.x }
+      - { id: go-install-version, file: server-setup/assets/aifabrix-install-go.sh, format: text, operator: includes, expectedFrom: platform.go.version }
+      - { id: go-install-amd64-sha256, file: server-setup/assets/aifabrix-install-go.sh, format: text, operator: includes, expectedFrom: platform.go.linuxAmd64Sha256 }
+      - { id: go-install-arm64-sha256, file: server-setup/assets/aifabrix-install-go.sh, format: text, operator: includes, expectedFrom: platform.go.linuxArm64Sha256 }
+      - { id: go-client-go-floor, file: go-client/go.mod, format: text, operator: includes, expectedFrom: platform.go.goModFloor }
       - { id: release-age, file: pnpm-workspace.yaml, format: yaml, path: minimumReleaseAge, expectedFrom: platform.minimumReleaseAge }
       - { id: reviewed-build-policy, file: pnpm-workspace.yaml, format: yaml, path: allowBuilds, operator: exists }
       - { id: root-lock-v9, file: pnpm-lock.yaml, format: pnpmLock, path: lockfileVersion, expectedFrom: platform.lockfileVersion }

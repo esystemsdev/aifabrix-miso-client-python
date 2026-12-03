@@ -90,12 +90,14 @@ def _build_fastapi_handler(
         try:
             if not miso_client.is_initialized():
                 _raise_http_error(503, "MisoClient is not initialized", "Service Unavailable")
+            config: MisoClientConfig = miso_client.config
+            if getattr(config, "managed_identity", False) is True:
+                _raise_http_error(403, "Managed identity credentials are server-only", "Forbidden")
 
             token = await get_environment_token(miso_client, request.headers)
             response: ClientTokenEndpointResponse = ClientTokenEndpointResponse(
                 token=token, expiresIn=opts.expiresIn or 1800
             )
-            config: MisoClientConfig = miso_client.config
             _append_config_or_raise(response, request, config, opts)
 
             return response

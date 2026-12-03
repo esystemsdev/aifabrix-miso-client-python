@@ -38,26 +38,26 @@ Technologies:
 
 ### HTTP Client Pattern
 - `HttpClient` wraps `InternalHttpClient` and adds ISO 27001 compliant audit logging
-- `InternalHttpClient` manages client token automatically via httpx interceptors
-- Client token is fetched from `/api/auth/token` using `clientId` and `clientSecret`
-- Client token is sent as `x-client-token` header (lowercase)
+- Legacy mode fetches the client token with the client ID and secret and sends it as `x-client-token`
+- Managed mode requests a certificate-bound OAuth grant from Keycloak and sends the bearer with the same certificate to the pinned HTTPS controller
 - User tokens are sent as `Authorization: Bearer <token>`
 - Always use `authenticated_request()` for user-authenticated requests
-- Use `request()` for unauthenticated requests (client token is automatic)
+- Use `request()` for application requests. In managed mode use `anonymous=True` for a route that accepts anonymous requests
 - All HTTP requests are automatically audited with data masking (ISO 27001 compliant)
 - Use `get_with_filters()` for filtered GET requests with FilterBuilder
 - Use `get_paginated()` for paginated GET requests
 - Use `build_query_string()` to convert FilterQuery to URL query string
 
 ### Token Management
-- **Client token only policy**: All controller APIs (except the client token endpoint) require `x-client-token`. Only the configured client token URI (e.g. `POST /api/v1/auth/token`) may receive `x-client-id` and `x-client-secret`; the SDK must never send client id/secret to any other path.
+- **Legacy client token policy**: Only the configured client-token URI (for example `POST /api/v1/auth/token`) may receive `x-client-id` and `x-client-secret`.
 - **Client Token**: Automatically fetched and refreshed by `InternalHttpClient` via interceptor
   - Fetched from `POST /api/auth/token` with `X-Client-Id` and `X-Client-Secret`
   - Stored in memory with expiration tracking
   - Added to all requests as `x-client-token` header (lowercase)
   - Refreshed automatically when expired or on 401 errors
 - **User Token**: Provided by application, sent as `Authorization: Bearer <token>`
-- Never expose `clientId` or `clientSecret` to the client application - only the client token
+- Keep managed client credentials and bearer tokens inside the server transport. Managed browser-token helpers fail closed.
+- Keep human/session calls separate from workload calls. Do not retry an identity or authorization denial with a different principal.
 
 ### API Endpoints
 All controller endpoints use `/api` prefix:
@@ -555,7 +555,7 @@ paginated_items = apply_pagination_to_array(all_items, page=1, page_size=25)
 - Never log `clientId` or `clientSecret`
 - Never expose client credentials to client-side code
 - Mask sensitive data in logs (use DataMasker)
-- Client token is not a Bearer token - it goes in `x-client-token` header
+- Legacy client tokens go in `x-client-token`. Managed workloads pair `Authorization: Bearer` with the enrolled TLS client certificate.
 - User token goes in `Authorization: Bearer <token>` header
 - All HTTP requests are automatically audited with ISO 27001 compliant data masking
 - **Error Handling Security**:
@@ -649,7 +649,7 @@ paginated_items = apply_pagination_to_array(all_items, page=1, page_size=25)
 ### HTTP Client
 - ✅ Use temporary httpx client for client token fetch (avoid interceptor recursion)
 - ✅ Always use `authenticated_request()` for user-authenticated requests
-- ✅ Use `request()` for unauthenticated requests (client token is automatic)
+- ✅ Use `request()` for application requests
 - ✅ Use `get_with_filters()` for filtered requests
 - ✅ Use `get_paginated()` for paginated requests
 - ❌ Never use `X-Client-Token` (use lowercase `x-client-token`)

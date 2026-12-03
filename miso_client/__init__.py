@@ -73,6 +73,7 @@ from .models.filter_schema import (
     FilterFieldDefinition,
     FilterSchema,
 )
+from .models.managed_identity import ManagedIdentityOptions
 
 # Pagination models
 from .models.pagination import Meta, PaginatedListResponse
@@ -181,6 +182,7 @@ __all__ = [
     # Config models
     "RedisConfig",
     "MisoClientConfig",
+    "ManagedIdentityOptions",
     "UserInfo",
     "AuthResult",
     "AuthStrategy",

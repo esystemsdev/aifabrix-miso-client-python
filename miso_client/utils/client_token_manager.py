@@ -209,6 +209,8 @@ class ClientTokenManager:
             AuthenticationError: If token fetch fails
 
         """
+        if self.config.managed_identity is True:
+            raise AuthenticationError("Legacy token operations are unavailable in managed mode")
         if self.config.runtime_guard is not None:
             self.config.runtime_guard()
         if self.config.application_token_provider is not None:
@@ -259,6 +261,8 @@ class ClientTokenManager:
 
     async def fetch_client_token(self) -> None:
         """Fetch and cache client token from controller."""
+        if self.config.managed_identity is True:
+            raise AuthenticationError("Legacy token operations are unavailable in managed mode")
         if self.config.application_token_provider is not None:
             await self.config.application_token_provider.get_token()
             return
