@@ -25,6 +25,15 @@ from .shared_task import await_shared
 MAX_TOKEN_REPLY = 1024 * 1024
 
 
+def managed_trust_context(ca_path: Optional[str]) -> ssl.SSLContext:
+    """Create a server-trust context; an unreadable CA bundle never leaks its path."""
+    try:
+        return ssl.create_default_context(cafile=ca_path)
+    except (OSError, ValueError):
+        pass
+    raise AuthenticationError("Managed identity TLS trust is unavailable")
+
+
 def _file_revision(path: Path) -> tuple[int, int, int, int, int]:
     stat = path.stat()
     return stat.st_dev, stat.st_ino, stat.st_size, stat.st_mtime_ns, stat.st_ctime_ns
@@ -100,11 +109,7 @@ class ManagedOAuth:
 
     def trust_context(self) -> ssl.SSLContext:
         """Create a server-trust context without installing a client credential."""
-        try:
-            return ssl.create_default_context(cafile=self._options.ca_path)
-        except (OSError, ValueError):
-            pass
-        raise AuthenticationError("Managed identity TLS trust is unavailable")
+        return managed_trust_context(self._options.ca_path)
 
     def validate_credentials(self) -> None:
         """Check startup TLS material without requesting an access token."""

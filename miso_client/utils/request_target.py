@@ -91,3 +91,46 @@ class RequestTarget:
 def build_external_client(timeout: Union[float, httpx.Timeout]) -> httpx.AsyncClient:
     """Plain transport for external targets: no base URL, no default headers."""
     return httpx.AsyncClient(timeout=timeout, trust_env=True, follow_redirects=False)
+
+
+def strip_principal(kwargs: Dict[str, Any]) -> None:
+    """Remove every principal from an ``anonymous=True`` request (SDK and caller)."""
+    headers = httpx.Headers(kwargs.get("headers"))
+    for name in (*SDK_CREDENTIAL_HEADERS, "authorization", "cookie"):
+        headers.pop(name, None)
+    kwargs.pop("cookies", None)
+    kwargs["headers"] = headers
+
+
+class AnonymousControllerClient:
+    """Send on the shared controller client without its cached ``x-client-token``."""
+
+    def __init__(self, client: httpx.AsyncClient) -> None:
+        self._client = client
+
+    @property
+    def headers(self) -> httpx.Headers:
+        headers = httpx.Headers(self._client.headers)
+        headers.pop("x-client-token", None)
+        return headers
+
+    async def _send(self, method: str, url: str, **kwargs: Any) -> httpx.Response:
+        send_options = {k: kwargs.pop(k) for k in ("auth", "follow_redirects") if k in kwargs}
+        request = self._client.build_request(method, url, **kwargs)
+        request.headers.pop("x-client-token", None)
+        return await self._client.send(request, **send_options)
+
+    async def get(self, url: str, **kwargs: Any) -> httpx.Response:
+        return await self._send("GET", url, **kwargs)
+
+    async def post(self, url: str, **kwargs: Any) -> httpx.Response:
+        return await self._send("POST", url, **kwargs)
+
+    async def put(self, url: str, **kwargs: Any) -> httpx.Response:
+        return await self._send("PUT", url, **kwargs)
+
+    async def patch(self, url: str, **kwargs: Any) -> httpx.Response:
+        return await self._send("PATCH", url, **kwargs)
+
+    async def delete(self, url: str, **kwargs: Any) -> httpx.Response:
+        return await self._send("DELETE", url, **kwargs)

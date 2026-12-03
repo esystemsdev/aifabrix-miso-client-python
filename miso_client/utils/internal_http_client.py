@@ -36,19 +36,21 @@ from .http_error_handler import detect_auth_method_from_headers, parse_error_res
 from .http_error_sanitizer import safe_error_body, safe_error_text
 from .internal_http_auth_strategy import AuthStrategyRequestsMixin
 from .managed_oauth import ManagedOAuth
-from .managed_transport import controller_transport, prepare_headers, read_configuration
-from .request_target import RequestTarget, build_external_client
+from .managed_transport import (
+    controller_transport,
+    prepare_headers,
+    read_configuration,
+    replays_workload_grant,
+)
+from .request_body import dispatch_with_body, extract_body_kwargs, parse_optional_json_response
+from .request_target import (
+    AnonymousControllerClient,
+    RequestTarget,
+    build_external_client,
+    strip_principal,
+)
 
-
-def _parse_optional_json_response(response: httpx.Response) -> Any:
-    """Return JSON object or ``{}`` when the body is empty or not JSON (e.g. DELETE 204)."""
-    raw = response.content or b""
-    if not raw.strip():
-        return {}
-    try:
-        return response.json()
-    except (ValueError, json.JSONDecodeError):
-        return {}
+_Attempt = Callable[[Dict[str, Any]], Awaitable[Any]]
 
 
 class InternalHttpClient(AuthStrategyRequestsMixin):
@@ -135,13 +137,29 @@ class InternalHttpClient(AuthStrategyRequestsMixin):
         await self._ensure_client_token()
         return self.client, True
 
+    async def _prepare_anonymous(
+        self, url: str, kwargs: Dict[str, Any]
+    ) -> Tuple[httpx.AsyncClient, bool]:
+        """Legacy ``anonymous=True``: no principal, no client-token lookup or header."""
+        await self._initialize_client()
+        assert self.client is not None
+        strip_principal(kwargs)
+        if not self._target.is_controller(url):
+            return self._external_client(), False
+        if self._managed_policy is not None:
+            self._managed_policy.prepare(self.client.base_url, url, kwargs)
+        return cast(httpx.AsyncClient, AnonymousControllerClient(self.client)), True
+
     @asynccontextmanager
     async def _request_transport(
         self, url: str, kwargs: Dict[str, Any]
     ) -> AsyncGenerator[Tuple[httpx.AsyncClient, bool], None]:
         """Attach managed credentials only to a single pinned, non-redirected request."""
         if self._oauth is None:
-            yield await self._prepare_request(url, kwargs)
+            if kwargs.pop("anonymous", False):
+                yield await self._prepare_anonymous(url, kwargs)
+            else:
+                yield await self._prepare_request(url, kwargs)
             return
         if self.config.runtime_guard is not None:
             self.config.runtime_guard()
@@ -302,44 +320,10 @@ class InternalHttpClient(AuthStrategyRequestsMixin):
         request_headers.update(kwargs.get("headers", {}))
         return request_headers
 
-    def _extract_body_kwargs(
-        self, data: Optional[Dict[str, Any]], kwargs: Dict[str, Any]
-    ) -> Tuple[Optional[Any], Optional[Any], Optional[Any], Optional[Any]]:
-        """Pop and normalize body-related kwargs to avoid duplicate payload args."""
-        json_from_kwargs = kwargs.pop("json", None)
-        content = kwargs.pop("content", None)
-        data_from_kwargs = kwargs.pop("data", None)
-        files = kwargs.pop("files", None)
-        json_body = data if data is not None else json_from_kwargs
-        return json_body, content, data_from_kwargs, files
-
-    async def _dispatch_with_body(
-        self,
-        method: Literal["post", "put", "patch"],
-        url: str,
-        json_body: Optional[Any],
-        content: Optional[Any],
-        data_from_kwargs: Optional[Any],
-        files: Optional[Any],
-        kwargs: Dict[str, Any],
-        client: httpx.AsyncClient,
-    ) -> httpx.Response:
-        """Dispatch POST/PUT/PATCH request with one selected body style."""
-        caller = cast(Callable[..., Awaitable[httpx.Response]], getattr(client, method))
-        if json_body is not None:
-            return await caller(url, json=json_body, **kwargs)
-        if content is not None:
-            return await caller(url, content=content, **kwargs)
-        if data_from_kwargs is not None:
-            return await caller(url, data=data_from_kwargs, **kwargs)
-        if files is not None:
-            return await caller(url, files=files, **kwargs)
-        return await caller(url, **kwargs)
-
     async def _handle_token_response(self, response: httpx.Response) -> None:
         """Separate application identity failures from ordinary user/RBAC errors."""
         if self._oauth is not None:
-            return  # Expiry renewal belongs to the issuer; never replay a managed denial.
+            return  # A managed 401 is renewed by _replay_once; never replay another denial.
         provider = self.config.application_token_provider
         if provider is not None:
             await handle_bootstrap_auth_response(response, provider)
@@ -362,16 +346,43 @@ class InternalHttpClient(AuthStrategyRequestsMixin):
         kwargs: Dict[str, Any],
     ) -> Any:
         """Execute request with optional body payload and shared error handling."""
+        return await self._replay_once(
+            method, url, kwargs, lambda attempt: self._send_body(method, url, data, attempt)
+        )
+
+    async def _replay_once(
+        self, method: str, url: str, kwargs: Dict[str, Any], attempt: _Attempt
+    ) -> Any:
+        """On a managed 401, clear the grant and resend a replayable request at most once."""
+        if (
+            self._oauth is None
+            or not self._target.is_controller(url)
+            or not replays_workload_grant(method, kwargs)
+        ):
+            return await attempt(kwargs)
+        try:
+            return await attempt(dict(kwargs))
+        except MisoClientError as error:
+            if isinstance(error, AuthenticationError) or error.status_code != 401:
+                raise
+        self._oauth.clear()
+        return await attempt(dict(kwargs))
+
+    async def _send_body(
+        self,
+        method: Literal["post", "put", "patch"],
+        url: str,
+        data: Optional[Dict[str, Any]],
+        kwargs: Dict[str, Any],
+    ) -> Any:
         async with self._request_transport(url, kwargs) as (client, controller):
-            json_body, content, data_from_kwargs, files = self._extract_body_kwargs(data, kwargs)
+            body = extract_body_kwargs(data, kwargs)
             try:
-                response = await self._dispatch_with_body(
-                    method, url, json_body, content, data_from_kwargs, files, kwargs, client
-                )
-                if controller:
+                response = await dispatch_with_body(client, method, url, body, kwargs)
+                if controller and not isinstance(client, AnonymousControllerClient):
                     await self._handle_token_response(response)
                 response.raise_for_status()
-                return _parse_optional_json_response(response)
+                return parse_optional_json_response(response)
             except httpx.HTTPStatusError as e:
                 failure = self._create_error_from_http_status(
                     e, url, self._request_headers_for_error(kwargs, client=client), controller
@@ -398,7 +409,7 @@ class InternalHttpClient(AuthStrategyRequestsMixin):
         """Execute GET/DELETE request using shared error-handling flow."""
         response = await self._execute_raw_request(method, url, kwargs)
         if method == "delete":
-            return _parse_optional_json_response(response)
+            return parse_optional_json_response(response)
         return response.json()
 
     async def get_raw(self, url: str, **kwargs: Any) -> httpx.Response:
@@ -412,11 +423,21 @@ class InternalHttpClient(AuthStrategyRequestsMixin):
     async def _execute_raw_request(
         self, method: Literal["get", "delete"], url: str, kwargs: Dict[str, Any]
     ) -> httpx.Response:
+        return cast(
+            httpx.Response,
+            await self._replay_once(
+                method, url, kwargs, lambda attempt: self._send_raw(method, url, attempt)
+            ),
+        )
+
+    async def _send_raw(
+        self, method: Literal["get", "delete"], url: str, kwargs: Dict[str, Any]
+    ) -> httpx.Response:
         async with self._request_transport(url, kwargs) as (client, controller):
             try:
                 sender = client.get if method == "get" else client.delete
                 response = await sender(url, **kwargs)
-                if controller:
+                if controller and not isinstance(client, AnonymousControllerClient):
                     await self._handle_token_response(response)
                 response.raise_for_status()
                 return response

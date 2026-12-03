@@ -24,6 +24,7 @@ import httpx
 from ..models.session_cookie import BrowserSessionRefresh, SessionCookieValidation
 from ..utils.controller_url_resolver import resolve_controller_url
 from ..utils.jwt_tools import decode_token
+from ..utils.managed_oauth import managed_trust_context
 from ..utils.shared_task import await_shared
 
 if TYPE_CHECKING:
@@ -248,7 +249,7 @@ class BrowserSessionRefreshService:
         if not managed:
             headers["x-client-token"] = await self.http_client.get_environment_token()
         options = self.config.managed_identity_options if managed else None
-        verify = ssl.create_default_context(cafile=options.ca_path) if options else True
+        verify: ssl.SSLContext | bool = managed_trust_context(options.ca_path) if options else True
         async with httpx.AsyncClient(
             base_url=self.config.controller_url if managed else resolve_controller_url(self.config),
             verify=verify,

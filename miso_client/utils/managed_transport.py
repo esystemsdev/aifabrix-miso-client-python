@@ -11,6 +11,23 @@ from ..models.bootstrap import BootstrapError
 from .bootstrap_snapshot import MAX_BODY
 from .managed_oauth import ManagedOAuth
 
+REPLAYABLE_METHODS = frozenset({"GET", "PUT", "DELETE"})
+
+
+def replays_workload_grant(method: str, kwargs: dict[str, Any]) -> bool:
+    """Whether a workload-grant request is idempotent and can be sent again unchanged."""
+    headers = httpx.Headers(kwargs.get("headers"))
+    content = kwargs.get("content")
+    return (
+        method.upper() in REPLAYABLE_METHODS
+        and not kwargs.get("anonymous")
+        and "authorization" not in headers
+        and "cookie" not in headers
+        and not kwargs.get("cookies")
+        and kwargs.get("files") is None
+        and (content is None or isinstance(content, (bytes, str)))
+    )
+
 
 def prepare_headers(kwargs: dict[str, Any]) -> bool:
     """Remove legacy credentials and honor explicit anonymous requests."""
