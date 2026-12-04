@@ -111,6 +111,8 @@ async def _log_environment_token_failure(
 async def get_environment_token(miso_client: Any, headers: Any) -> str:
     """Get environment token with origin validation and audit logging."""
     config = miso_client.config
+    if getattr(config, "managed_identity", False) is True:
+        raise AuthenticationError("Managed identity credentials are server-only")
     logger: LoggerService = miso_client.logger
 
     allowed_origins = await _resolve_allowed_origins(miso_client, logger)

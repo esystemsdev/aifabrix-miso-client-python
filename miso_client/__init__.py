@@ -73,6 +73,7 @@ from .models.filter_schema import (
     FilterFieldDefinition,
     FilterSchema,
 )
+from .models.managed_identity import ManagedIdentityOptions
 
 # Pagination models
 from .models.pagination import Meta, PaginatedListResponse
@@ -165,7 +166,7 @@ from .utils.user_token_refresh import (
     normalize_expires_at,
 )
 
-__version__ = "5.2.4"
+__version__ = "5.3.0"
 __author__ = "AI Fabrix Team"
 __license__ = "MIT"
 
@@ -181,6 +182,7 @@ __all__ = [
     # Config models
     "RedisConfig",
     "MisoClientConfig",
+    "ManagedIdentityOptions",
     "UserInfo",
     "AuthResult",
     "AuthStrategy",

@@ -7,6 +7,54 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [5.3.0] - 2026-12-03
+
+### Added
+
+- Managed identity for server-side workloads, opt-in and off by default. Set
+  `managed_identity=True` with `managed_identity_options`
+  (`ManagedIdentityOptions`: `issuer_url`, `audience`, `certificate_path`,
+  `private_key_path`, optional `ca_path`); the existing client id and controller
+  URL are reused. The SDK obtains a certificate-bound OAuth bearer from the
+  Keycloak issuer over mTLS and sends it to the controller instead of a client
+  token or client secret. Option values that hold paths or the issuer are kept
+  out of `repr` and validation errors.
+- Bearer cache keyed by issuer, client, audience and certificate fingerprint,
+  with renewal before expiry, one shared in-flight renewal, and clearing when the
+  deployed certificate changes.
+- Managed bootstrap: `init_secrets(managed_identity=True,
+  managed_identity_options=...)` reads the configuration-only snapshot with the
+  same OAuth transport used for API calls.
+
+### Changed
+
+- In managed mode, a 401 from the controller clears the cached bearer and
+  resends the request once when it can be replayed (GET, PUT, DELETE without a
+  file upload or streamed body). POST, PATCH, user-token, cookie, anonymous and
+  external requests, a 403, an issuer failure and a second 401 are not retried.
+- `anonymous=True` is accepted in legacy mode too: the request goes out with no
+  client token and no caller Authorization or Cookie header, the same meaning it
+  has in managed mode. Before, legacy mode passed the flag to httpx, which raised
+  `TypeError`.
+- In managed mode, the legacy client-token helpers (`get_client_token`,
+  `get_environment_token`, `validate_client_token`) refuse instead of falling
+  back, and authenticated requests do not follow redirects.
+- Legacy mode is otherwise unchanged: without `managed_identity`, requests,
+  bootstrap and the client-token flow behave as in 5.2.4.
+
+### Fixed
+
+- A missing CA file during browser session refresh raises the safe
+  `AuthenticationError` without the file path.
+
+### Technical
+
+- Shared OAuth contract fixture with the TypeScript SDK under
+  `tests/fixtures/managed-identity/`, and a local managed-identity E2E runner.
+  The GitHub Actions E2E job is still open.
+- Body helpers moved to `miso_client/utils/request_body.py`; tests for the
+  managed refusals, bootstrap errors, issuer reply limits and URL checks.
+
 ## [5.2.4] - 2026-12-02
 
 ### Added

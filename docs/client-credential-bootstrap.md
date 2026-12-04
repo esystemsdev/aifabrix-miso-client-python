@@ -1,4 +1,4 @@
-# Secret initialization with client credentials
+# Secret initialization with Miso
 
 Initialize the runtime at your application's async startup boundary, before constructing
 connections that consume secrets:
@@ -15,7 +15,62 @@ finally:
     await runtime.close()
 ```
 
-## Configuration
+## Managed identity
+
+For a workload enrolled in Keycloak, select `managed_identity=True`. The deployment
+sets `MISO_CONTROLLER_URL` to the HTTPS receiver base URL and `MISO_CLIENTID` to the
+enrolled workload ID. The deployment mounts the enrolled client certificate and its
+private key as readable PEM files for this workload. Supply a CA bundle when the
+Keycloak or receiver TLS certificate chains to private trust.
+
+```python
+from miso_client import ManagedIdentityOptions, init_secrets
+
+identity = ManagedIdentityOptions(
+    issuer_url="https://login.example.test/realms/miso",
+    audience="miso-controller",
+    certificate_path="/run/secrets/miso-client.pem",
+    private_key_path="/run/secrets/miso-client-key.pem",
+    ca_path="/run/trust/miso-ca.pem",  # Omit for system trust.
+)
+
+runtime = await init_secrets(managed_identity=True, managed_identity_options=identity)
+try:
+    miso = runtime.client
+    database_url = runtime.secrets.require("DATABASE_URL")
+finally:
+    await runtime.close()
+```
+
+Services that only need API access can initialize the SDK directly with
+`MisoClient(MisoClientConfig(controller_url=..., client_id=..., managed_identity=True,
+managed_identity_options=identity))`. Either initializer selects the same server-side
+authentication. The required proof is the workload certificate and its private key.
+
+The SDK uses verified mTLS to request a Keycloak client-credentials grant. It pairs
+the bearer with that certificate on requests to the configured HTTPS controller host,
+port and base path. Managed authorization is scoped to the enrolled application and
+environment. Tenant database selection still belongs to the login context.
+
+Bootstrap returns the configuration lease and verified application context. The SDK
+renews the OAuth grant independently before expiry. To rotate credentials, deploy the
+enrolled certificate and its matching key at the configured paths. The SDK checks
+their file revisions before each managed request, discards the previous grant on
+change and fails the operation if the replacement pair is temporarily inconsistent.
+
+The SDK reports safe errors when trust, credentials, the configured receiver or
+Keycloak grants fail. A denied operation is returned to the caller. Managed mode
+supports explicit human/session requests separately. Browser-token helpers reject
+managed mode. Managed bootstrap owns its HTTP transport.
+
+Qualify the certificate through the target ingress and record the consumer's tested
+SDK and controller versions before enabling managed mode in an application. The
+disposable live fixture must be published or pinned to a reviewed Miso 359 revision
+before enabling the SDK's shared CI job. For rollback while the application still has
+valid legacy enrollment, set `managed_identity=False` and restore the previously
+tested legacy startup configuration.
+
+## Legacy credential configuration
 
 Deploy with these process environment variables:
 

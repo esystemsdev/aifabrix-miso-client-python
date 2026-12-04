@@ -63,6 +63,10 @@ class AuthStrategyRequestsMixin:
         """Make request using auth strategy fallback order."""
         if self.config.runtime_guard is not None:
             self.config.runtime_guard()
+        if self.config.managed_identity is True:
+            return await self._request_with_managed_strategy(
+                method, url, auth_strategy, data, kwargs
+            )
         await self._initialize_client()
         client_token = await self._resolve_client_token_for_auth_strategy(auth_strategy)
         succeeded, result, last_error = await self._try_auth_methods(
@@ -71,6 +75,29 @@ class AuthStrategyRequestsMixin:
         if succeeded:
             return result
         self._raise_all_auth_methods_failed(last_error)
+
+    async def _request_with_managed_strategy(
+        self,
+        method: Literal["GET", "POST", "PUT", "PATCH", "DELETE"],
+        url: str,
+        strategy: AuthStrategy,
+        data: Optional[Dict[str, Any]],
+        kwargs: Dict[str, Any],
+    ) -> Any:
+        """Select one principal before sending the request and never fall back."""
+        if strategy.bearerToken is not None:
+            if not strategy.bearerToken or "bearer" not in strategy.methods:
+                raise AuthenticationError("Invalid explicit bearer authentication")
+            headers = AuthStrategyHandler.build_auth_headers("bearer", strategy)
+        elif strategy.apiKey is not None:
+            if not strategy.apiKey or "api-key" not in strategy.methods:
+                raise AuthenticationError("Invalid explicit API key authentication")
+            headers = AuthStrategyHandler.build_auth_headers("api-key", strategy)
+        elif any(method in ("client-token", "client-credentials") for method in strategy.methods):
+            headers = {}
+        else:
+            raise AuthenticationError("No compatible managed identity authentication method")
+        return await self.request(method, url, data, **self._merge_auth_headers(kwargs, headers))
 
     async def _try_auth_methods(
         self,

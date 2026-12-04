@@ -1,5 +1,9 @@
 # Backend client-token endpoint for any app
 
+This endpoint is for legacy client-token deployments. Workloads using the
+server-only Keycloak transport use managed identity and get HTTP 403 from the
+FastAPI or Flask client-token helper. See [Secret initialization with Miso](client-credential-bootstrap.md).
+
 ## Client token policy
 
 The client token is sent **only to the controller origin**. `HttpClient` classifies every
@@ -10,7 +14,10 @@ credential-free transport with exactly the headers the caller passed, minus any 
 credential header. A provider's 401 is returned as the provider's error and never touches
 the client token or the managed runtime.
 
-All Miso Controller APIs (except the client token endpoint) require a **client token** sent as the `x-client-token` header. Only the configured client token URI (e.g. `POST /api/v1/auth/token`) may receive `x-client-id` and `x-client-secret`. The SDK never sends client id/secret to any other path; it fetches the client token once and then uses `x-client-token` for all other requests.
+In legacy mode, Miso Controller requests use the `x-client-token` header. Only the
+configured client-token URI (for example `POST /api/v1/auth/token`) receives
+`x-client-id` and `x-client-secret`. The SDK fetches the client token and reuses it
+until renewal.
 
 ---
 
@@ -44,10 +51,9 @@ client cancels and awaits its outstanding mint. Clearing token state prevents a
 late response from restoring or returning that invalidated token; callers waiting
 on that response receive an authentication error and may retry afterward.
 
-Sharing applies to one client instance, not across clients or processes. Creating
-a fresh client for every operation still requires a fresh token mint. Managed
-`init_secrets()` bootstrap mode retains its existing snapshot refresh, cancellation
-and cooldown behavior. Neither mode can make rejected credentials valid.
+Sharing applies per client instance. Creating a client for every operation requires
+a fresh token mint. Legacy remote `init_secrets()` bootstrap retains its snapshot
+refresh, cancellation and cooldown behavior.
 
 ## Live token lifecycle tests
 

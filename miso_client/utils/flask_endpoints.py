@@ -111,6 +111,10 @@ def _build_flask_handler(miso_client: Any, opts: ClientTokenEndpointOptions) -> 
         try:
             if not miso_client.is_initialized():
                 return _error_response("MisoClient is not initialized", 503, "Service Unavailable")
+            if getattr(miso_client.config, "managed_identity", False) is True:
+                return _error_response(
+                    "Managed identity credentials are server-only", 403, "Forbidden"
+                )
 
             request = _import_flask_request()
             if request is None:

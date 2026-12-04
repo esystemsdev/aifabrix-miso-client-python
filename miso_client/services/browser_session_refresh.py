@@ -14,6 +14,7 @@ token (see :func:`get_session_cookie_token`).
 import asyncio
 import hashlib
 import logging
+import ssl
 import time
 from collections import OrderedDict
 from typing import TYPE_CHECKING, Any, Dict, Optional, Tuple, cast
@@ -23,6 +24,7 @@ import httpx
 from ..models.session_cookie import BrowserSessionRefresh, SessionCookieValidation
 from ..utils.controller_url_resolver import resolve_controller_url
 from ..utils.jwt_tools import decode_token
+from ..utils.managed_oauth import managed_trust_context
 from ..utils.shared_task import await_shared
 
 if TYPE_CHECKING:
@@ -242,15 +244,17 @@ class BrowserSessionRefreshService:
         """
         if self.config.runtime_guard is not None:
             self.config.runtime_guard()
-        client_token = await self.http_client.get_environment_token()
-        headers = {
-            "x-client-token": client_token,
-            "cookie": f"{SESSION_COOKIE_NAME}={expired_token}",
-        }
+        managed = self.config.managed_identity is True
+        headers = {"cookie": f"{SESSION_COOKIE_NAME}={expired_token}"}
+        if not managed:
+            headers["x-client-token"] = await self.http_client.get_environment_token()
+        options = self.config.managed_identity_options if managed else None
+        verify: ssl.SSLContext | bool = managed_trust_context(options.ca_path) if options else True
         async with httpx.AsyncClient(
-            base_url=resolve_controller_url(self.config),
+            base_url=self.config.controller_url if managed else resolve_controller_url(self.config),
+            verify=verify,
             timeout=30.0,
-            trust_env=self.config.application_token_provider is None,
+            trust_env=not managed and self.config.application_token_provider is None,
             follow_redirects=False,
             transport=self._transport,
         ) as client:
