@@ -15,6 +15,7 @@ MAX_BODY = 1024 * 1024
 RESERVED_KEYS = {
     "MISO_AUTH_MODE",
     "MISO_AUTH_STRATEGY",
+    "MISO_AUTH_STRATEGY",
     "MISO_CONTROLLER_URL",
     "MISO_CLIENTID",
     "MISO_CLIENT_ID",
@@ -37,7 +38,7 @@ class ConfigurationSnapshot(BaseModel):
 
 
 class Snapshot(ConfigurationSnapshot):
-    """Legacy bootstrap response with controller-issued renewal credentials."""
+    """Legacy snapshot carries its own proprietary token."""
 
     clientId: str = Field(min_length=1, max_length=256)
     clientToken: SecretStr = Field(repr=False, exclude=True)
@@ -81,15 +82,11 @@ def _validate_values(snapshot: ConfigurationSnapshot, now: float) -> None:
             or len(token) > 65536
             or timestamp(snapshot.clientTokenExpiresAt) != issued + 300
         ):
-            raise ValueError("invalid legacy token bounds")
+            raise ValueError("invalid token")
     if len(snapshot.configuration) > 256:
         raise ValueError("invalid bounds")
     for name, secret in snapshot.configuration.items():
-        if (
-            not re.fullmatch(r"[A-Z][A-Z0-9_]{0,127}", name)
-            or name in RESERVED_KEYS
-            or (not isinstance(snapshot, Snapshot) and name.startswith("MISO_MANAGED_IDENTITY"))
-        ):
+        if not re.fullmatch(r"[A-Z][A-Z0-9_]{0,127}", name) or name in RESERVED_KEYS:
             raise ValueError("invalid key")
         if len(secret.get_secret_value().encode("utf-8")) > 65536:
             raise ValueError("oversize value")
@@ -105,18 +102,7 @@ def parse_snapshot(body: bytes, now: float) -> Snapshot:
     Returns:
         Validated confidential snapshot.
     """
-    return cast(Snapshot, _parse_snapshot(body, now, Snapshot))
-
-
-def parse_configuration_snapshot(body: bytes, now: float) -> ConfigurationSnapshot:
-    """Parse managed bootstrap without accepting legacy token fields."""
-    return _parse_snapshot(body, now, ConfigurationSnapshot)
-
-
-def _parse_snapshot(
-    body: bytes, now: float, model: type[ConfigurationSnapshot]
-) -> ConfigurationSnapshot:
-    result: Optional[ConfigurationSnapshot] = None
+    result: Optional[Snapshot] = None
     try:
         if len(body) > MAX_BODY:
             raise ValueError("oversize")
@@ -126,7 +112,7 @@ def _parse_snapshot(
         envelope = cast(Dict[str, object], raw)
         if set(envelope) != {"success", "data"} or envelope.get("success") is not True:
             raise ValueError("envelope")
-        candidate = model.model_validate(envelope.get("data"))
+        candidate = Snapshot.model_validate(envelope.get("data"))
         _validate_values(candidate, now)
         result = candidate
     except (ValueError, TypeError, ValidationError, RecursionError):
@@ -141,9 +127,7 @@ class SnapshotClock:
 
     def __init__(self, snapshot: ConfigurationSnapshot, wall: float, monotonic: float):
         self.token = (
-            timestamp(snapshot.clientTokenExpiresAt) - 30
-            if isinstance(snapshot, Snapshot)
-            else float("inf")
+            timestamp(snapshot.clientTokenExpiresAt) - 30 if isinstance(snapshot, Snapshot) else 0
         )
         self.secrets = timestamp(snapshot.expiresAt) - 30
         self.wall = wall
@@ -152,3 +136,66 @@ class SnapshotClock:
     def now(self, wall: float, monotonic: float) -> float:
         """Return the later of wall time and monotonic elapsed time."""
         return max(wall, self.wall + max(0, monotonic - self.monotonic))
+
+
+def parse_managed_snapshot(body: bytes, now: float) -> ConfigurationSnapshot:
+    """Parse the strict six-field managed variant, refusing legacy token fields."""
+    try:
+        if len(body) > MAX_BODY:
+            raise ValueError("oversize")
+        raw: object = json.loads(body, object_pairs_hook=unique_object)
+        if not isinstance(raw, dict):
+            raise ValueError("envelope")
+        envelope = cast(Dict[str, object], raw)
+        if set(envelope) != {"success", "data"} or envelope.get("success") is not True:
+            raise ValueError("envelope")
+        result = ConfigurationSnapshot.model_validate(envelope.get("data"))
+        _validate_values(result, now)
+        protected = RESERVED_KEYS | {
+            "MISO_CLIENT_KEY_ID",
+            "AZURE_CLIENT_ID",
+            "KEYCLOAK_SERVER_URL",
+            "KEYCLOAK_PUBLIC_SERVER_URL",
+            "KEYCLOAK_REALM",
+            "KEYCLOAK_CLIENT_ID",
+        }
+        if any(
+            name in protected or _private_auth_value(name, value.get_secret_value())
+            for name, value in result.configuration.items()
+        ):
+            raise ValueError("authentication settings")
+        return result
+    except (ValueError, TypeError, RecursionError):
+        pass
+    raise BootstrapError("protocol-error")
+
+
+def _private_auth_value(name: str, value: str) -> bool:
+    """Match Miso's reserved private-auth names and managed credential references."""
+    normalized = re.sub("[^a-z0-9]", "", name.lower())
+    aliases = (normalized, normalized.removesuffix("keyvault"), normalized.removesuffix("vault"))
+    suffixes = (
+        "privatekey",
+        "mtlskey",
+        "tlsclientkey",
+        "clienttlskey",
+        "clientcertificatekey",
+        "workloadcredential",
+        "managedidentitycredential",
+        "misoclientsecret",
+        "misoclienttoken",
+        "jwtsecret",
+    )
+    reference = r"(?:^|[/\\])managed-identity-[a-z0-9-]+-[a-f0-9]{64}(?:\.pem|keyvault)?(?:$|[/?#])"
+    return (
+        any(alias.endswith(suffixes) for alias in aliases)
+        or bool(re.search(reference, name.strip(), re.IGNORECASE))
+        or bool(re.search(reference, value.strip(), re.IGNORECASE))
+        or "-----BEGIN PRIVATE KEY-----" in value
+        or "-----BEGIN EC PRIVATE KEY-----" in value
+    )
+
+
+def parse_configuration_snapshot(body: bytes, now: float) -> ConfigurationSnapshot:
+    """Parse the token-free Miso bootstrap response."""
+    return parse_managed_snapshot(body, now)

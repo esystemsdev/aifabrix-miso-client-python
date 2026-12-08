@@ -7,6 +7,27 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [5.4.0] - 2026-12-08
+
+### Added
+
+- Opt-in Miso 359 application authentication with ES256 signed client assertions.
+  The SDK can use an app-owned Docker key or Azure Key Vault signing, validates
+  Keycloak access tokens, and uses the managed Bearer on trusted API requests.
+- Managed configuration bootstrap and receiver authorization with a bounded policy
+  cache. Client ID and secret authentication remain available during the transition.
+- Synchronized Cursor, Claude Code, and Codex skills for SDK development and releases.
+
+### Fixed
+
+- Preserve Miso ingress prefixes for relative managed API requests and renew valid
+  short-lived Keycloak grants before expiration.
+- Reject conflicting authentication headers and stop user authorization failures
+  from falling back to an application identity.
+
+The certificate options introduced in 5.3 remain available for callers that explicitly
+select them. Use [the managed identity guide](docs/managed-identity.md) for Miso 359.
+
 ## [5.3.0] - 2026-12-03
 
 ### Added

@@ -88,6 +88,9 @@ class MisoClient(SessionCookieMixin):
             return
         if self.config.managed_identity is True:
             self.http_client.get_internal_client().validate_managed_credentials()
+        managed = self.http_client.get_internal_client().managed_tokens
+        if managed is not None:
+            await managed.initialize()
         try:
             await self.redis.connect()
         except Exception:

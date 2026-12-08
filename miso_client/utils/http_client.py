@@ -5,7 +5,10 @@ import time
 from types import TracebackType
 from typing import Any, Awaitable, Callable, Dict, Literal, Optional, Set, Type, Union
 
+import httpx
+
 from ..models.config import AuthStrategy, MisoClientConfig
+from ..models.managed_identity import ManagedIdentityError
 from ..services.logger import LoggerService
 from ..utils.jwt_tools import JwtTokenCache
 from .http_client_auth_helpers import (
@@ -374,7 +377,21 @@ class HttpClient:
     ) -> Any:
         """Make authenticated request with Bearer token and automatic refresh."""
         request_kwargs = dict(kwargs)
-        valid_token = await self._prepare_authenticated_request(token, auto_refresh, **kwargs)
+        if self.config.signing_identity is not None:
+            headers = httpx.Headers(kwargs.get("headers", {}))
+            supplied = headers.get_list("authorization")
+            if supplied and supplied != ["Bearer " + token]:
+                raise ManagedIdentityError("conflicting_credentials")
+            headers.pop("authorization", None)
+            request_kwargs["headers"] = dict(headers)
+            valid_token = (
+                await self._user_token_refresh.get_valid_token(
+                    token, refresh_if_needed=auto_refresh
+                )
+                or token
+            )
+        else:
+            valid_token = await self._prepare_authenticated_request(token, auto_refresh, **kwargs)
 
         async def _authenticated_request() -> Any:
             return await self._run_authenticated_internal(

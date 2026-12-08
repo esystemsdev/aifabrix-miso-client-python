@@ -6,11 +6,11 @@ and data types used throughout the MisoClient SDK.
 
 from typing import Any, Callable, Dict, List, Literal, Optional
 
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field, StrictBool, field_validator, model_validator
 from pydantic.json_schema import SkipJsonSchema
 
 from .bootstrap import ApplicationTokenProvider
-from .managed_identity import ManagedIdentityOptions, trusted_https_url
+from .managed_identity import ManagedIdentityConfig, ManagedIdentityOptions, trusted_https_url
 
 # Authentication method types
 AuthMethod = Literal["bearer", "client-token", "client-credentials", "api-key"]
@@ -91,11 +91,11 @@ class MisoClientConfig(BaseModel):
 
     controller_url: str = Field(..., description="Miso Controller base URL")
     client_id: str = Field(..., description="Client identifier for authentication")
-    model_config = ConfigDict(arbitrary_types_allowed=True)
+    model_config = ConfigDict(arbitrary_types_allowed=True, hide_input_in_errors=True)
     client_secret: Optional[str] = Field(
         default=None, repr=False, description="Legacy client secret"
     )
-    managed_identity: bool = Field(default=False, strict=True)
+    managed_identity: StrictBool | ManagedIdentityConfig = False
     managed_identity_options: Optional[ManagedIdentityOptions] = Field(
         default=None, exclude=True, repr=False
     )
@@ -106,10 +106,29 @@ class MisoClientConfig(BaseModel):
         default=None, exclude=True, repr=False
     )
 
+    @field_validator("managed_identity", mode="before")
+    @classmethod
+    def validate_identity_selection(cls, value: Any) -> Any:
+        """Reject coerced certificate flags and unsupported identity options."""
+        if isinstance(value, dict):
+            return ManagedIdentityConfig.model_validate(value)
+        if not isinstance(value, (bool, ManagedIdentityConfig)):
+            raise ValueError("Managed identity must be a Boolean or signed-JWT configuration")
+        return value
+
     @model_validator(mode="after")
     def validate_authentication(self) -> "MisoClientConfig":
         """Choose either managed OAuth, legacy credentials or a legacy runtime provider."""
-        if self.managed_identity:
+        if self.signing_identity is not None:
+            if (
+                self.managed_identity_options is not None
+                or self.application_token_provider is not None
+            ):
+                raise ValueError("Signing identity cannot be combined with another token provider")
+            if not self.client_id or any(character.isspace() for character in self.client_id):
+                raise ValueError("Managed identity requires a valid client identifier")
+            return self
+        if self.managed_identity is True:
             if self.managed_identity_options is None or self.application_token_provider is not None:
                 raise ValueError("Managed authentication requires its own TLS options")
             if not self.client_id.strip():
@@ -122,6 +141,13 @@ class MisoClientConfig(BaseModel):
         if self.application_token_provider is not None and self.client_secret is not None:
             raise ValueError("Choose credentials or an application token provider")
         return self
+
+    @property
+    def signing_identity(self) -> Optional[ManagedIdentityConfig]:
+        """Return explicit signed assertion configuration, when selected."""
+        if isinstance(self.managed_identity, ManagedIdentityConfig):
+            return self.managed_identity
+        return None
 
     redis: Optional[RedisConfig] = Field(default=None, description="Optional Redis configuration")
     log_level: Literal["debug", "info", "warn", "error"] = Field(

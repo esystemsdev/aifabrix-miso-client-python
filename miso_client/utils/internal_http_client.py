@@ -27,7 +27,7 @@ import httpx
 from ..errors import AuthenticationError, ConnectionError, MisoClientError
 from ..models.bootstrap import BootstrapError
 from ..models.config import AuthMethod, MisoClientConfig
-from ..models.managed_identity import trusted_https_url
+from ..models.managed_identity import ManagedIdentityError, trusted_https_url
 from .bootstrap_auth import handle_bootstrap_auth_response
 from .bootstrap_request_policy import ManagedRequestPolicy
 from .client_token_manager import ClientTokenManager
@@ -36,6 +36,8 @@ from .http_error_handler import detect_auth_method_from_headers, parse_error_res
 from .http_error_sanitizer import safe_error_body, safe_error_text
 from .internal_http_auth_strategy import AuthStrategyRequestsMixin
 from .managed_oauth import ManagedOAuth
+from .managed_request import ManagedRequestAuth
+from .managed_token_manager import ManagedTokenManager
 from .managed_transport import (
     controller_transport,
     prepare_headers,
@@ -73,11 +75,18 @@ class InternalHttpClient(AuthStrategyRequestsMixin):
         """
         self.config = config
         self._oauth: Optional[ManagedOAuth] = None
-        if config.managed_identity:
+        if config.managed_identity is True:
             options = config.managed_identity_options
             if options is None:
                 raise AuthenticationError("Managed identity requires its own TLS options")
             self._oauth = ManagedOAuth(config.client_id, options)
+        signing = config.signing_identity
+        self.managed_tokens = ManagedTokenManager(signing, config.client_id) if signing else None
+        self._managed_auth = (
+            ManagedRequestAuth(signing, resolve_controller_url(config), self.managed_tokens)
+            if signing is not None and self.managed_tokens is not None
+            else None
+        )
         self._controller_url = (
             trusted_https_url(config.controller_url) if self._oauth is not None else None
         )
@@ -106,7 +115,7 @@ class InternalHttpClient(AuthStrategyRequestsMixin):
             self.client = httpx.AsyncClient(
                 base_url=resolved_url,
                 timeout=30.0,
-                trust_env=self._managed_policy is None,
+                trust_env=self._managed_policy is None and self._managed_auth is None,
                 headers={
                     "Content-Type": "application/json",
                 },
@@ -155,6 +164,21 @@ class InternalHttpClient(AuthStrategyRequestsMixin):
         self, url: str, kwargs: Dict[str, Any]
     ) -> AsyncGenerator[Tuple[httpx.AsyncClient, bool], None]:
         """Attach managed credentials only to a single pinned, non-redirected request."""
+        if self._managed_auth is not None:
+            await self._initialize_client()
+            assert self.client is not None
+            if kwargs.pop("anonymous", False):
+                if kwargs.setdefault("principal", "anonymous") != "anonymous":
+                    raise ManagedIdentityError("conflicting_credentials")
+            trusted = await self._managed_auth.prepare(url, kwargs)
+            if self.config.runtime_guard is not None:
+                self.config.runtime_guard()
+            if trusted:
+                yield self.client, True
+            else:
+                self._target.strip_sdk_credentials(kwargs)
+                yield self._external_client(), False
+            return
         if self._oauth is None:
             if kwargs.pop("anonymous", False):
                 yield await self._prepare_anonymous(url, kwargs)
@@ -211,6 +235,8 @@ class InternalHttpClient(AuthStrategyRequestsMixin):
         """Close both transports."""
         if self._oauth is not None:
             await self._oauth.close()
+        if self.managed_tokens is not None:
+            await self.managed_tokens.close()
         await self.token_manager.close()
         clients = [c for c in (self.client, self._external) if c is not None]
         self.client, self._external = None, None
@@ -250,7 +276,9 @@ class InternalHttpClient(AuthStrategyRequestsMixin):
         provider explanations also mask sensitive fields and known credentials.
         """
         managed = controller and (
-            self._oauth is not None or self.config.application_token_provider is not None
+            self._oauth is not None
+            or self._managed_auth is not None
+            or self.config.application_token_provider is not None
         )
         error_body = safe_error_body(
             error.response,
@@ -283,7 +311,9 @@ class InternalHttpClient(AuthStrategyRequestsMixin):
     ) -> MisoClientError:
         """Omit raw bootstrap runtime request objects and messages from diagnostics."""
         if controller and (
-            self._oauth is not None or self.config.application_token_provider is not None
+            self._oauth is not None
+            or self._managed_auth is not None
+            or self.config.application_token_provider is not None
         ):
             return ConnectionError("Managed runtime request failed")
         return ConnectionError(f"Request failed: {str(error)}")
@@ -322,7 +352,7 @@ class InternalHttpClient(AuthStrategyRequestsMixin):
 
     async def _handle_token_response(self, response: httpx.Response) -> None:
         """Separate application identity failures from ordinary user/RBAC errors."""
-        if self._oauth is not None:
+        if self._oauth is not None or self._managed_auth is not None:
             return  # A managed 401 is renewed by _replay_once; never replay another denial.
         provider = self.config.application_token_provider
         if provider is not None:
@@ -378,7 +408,9 @@ class InternalHttpClient(AuthStrategyRequestsMixin):
         async with self._request_transport(url, kwargs) as (client, controller):
             body = extract_body_kwargs(data, kwargs)
             try:
-                response = await dispatch_with_body(client, method, url, body, kwargs)
+                response = await dispatch_with_body(
+                    client, method, url, body, kwargs, self._managed_auth if controller else None
+                )
                 if controller and not isinstance(client, AnonymousControllerClient):
                     await self._handle_token_response(response)
                 response.raise_for_status()
@@ -436,7 +468,12 @@ class InternalHttpClient(AuthStrategyRequestsMixin):
         async with self._request_transport(url, kwargs) as (client, controller):
             try:
                 sender = client.get if method == "get" else client.delete
-                response = await sender(url, **kwargs)
+                if controller and self._managed_auth is not None:
+                    response = await self._managed_auth.request(
+                        client, method.upper(), url, **kwargs
+                    )
+                else:
+                    response = await sender(url, **kwargs)
                 if controller and not isinstance(client, AnonymousControllerClient):
                     await self._handle_token_response(response)
                 response.raise_for_status()
@@ -480,6 +517,8 @@ class InternalHttpClient(AuthStrategyRequestsMixin):
             Client token string
 
         """
+        if self.managed_tokens is not None:
+            return await self.managed_tokens.get_token()
         if self._oauth is not None:
             raise AuthenticationError("Managed identity tokens are attached to workload requests")
         return await self.token_manager.get_client_token()

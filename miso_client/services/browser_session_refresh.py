@@ -244,14 +244,19 @@ class BrowserSessionRefreshService:
         """
         if self.config.runtime_guard is not None:
             self.config.runtime_guard()
-        managed = self.config.managed_identity is True
+        certificate_mode = self.config.managed_identity is True
+        managed = certificate_mode or self.config.signing_identity is not None
         headers = {"cookie": f"{SESSION_COOKIE_NAME}={expired_token}"}
         if not managed:
             headers["x-client-token"] = await self.http_client.get_environment_token()
-        options = self.config.managed_identity_options if managed else None
+        options = self.config.managed_identity_options if certificate_mode else None
         verify: ssl.SSLContext | bool = managed_trust_context(options.ca_path) if options else True
         async with httpx.AsyncClient(
-            base_url=self.config.controller_url if managed else resolve_controller_url(self.config),
+            base_url=(
+                self.config.controller_url
+                if certificate_mode
+                else resolve_controller_url(self.config)
+            ),
             verify=verify,
             timeout=30.0,
             trust_env=not managed and self.config.application_token_provider is None,

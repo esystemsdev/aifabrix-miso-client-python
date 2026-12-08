@@ -1,5 +1,8 @@
 # Secret initialization with Miso
 
+For the Miso 359 signing-key path, see [Managed identity and legacy compatibility](managed-identity.md).
+Existing client ID/secret authentication remains supported until Miso retires it; SDK removal follows later.
+
 Initialize the runtime at your application's async startup boundary, before constructing
 connections that consume secrets:
 
@@ -15,7 +18,7 @@ finally:
     await runtime.close()
 ```
 
-## Managed identity
+## Certificate authentication from SDK 5.3
 
 For a workload enrolled in Keycloak, select `managed_identity=True`. The deployment
 sets `MISO_CONTROLLER_URL` to the HTTPS receiver base URL and `MISO_CLIENTID` to the

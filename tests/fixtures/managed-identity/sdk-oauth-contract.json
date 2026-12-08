@@ -2,10 +2,10 @@
   "managedIdentity": true,
   "cacheScope": {
     "issuer": "https://keycloak.example.test/realms/miso",
-    "clientId": "fixture-workload",
+    "clientId": "fixture-workload-key",
     "audience": "miso-controller",
-    "authenticationMode": "tls_client_auth",
-    "certificateThumbprint": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+    "authenticationMode": "private_key_jwt",
+    "keyThumbprint": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
   },
   "acquisition": {
     "request": {
@@ -14,7 +14,9 @@
       "contentType": "application/x-www-form-urlencoded",
       "form": {
         "grant_type": "client_credentials",
-        "client_id": "fixture-workload"
+        "client_id": "fixture-workload-key",
+        "client_assertion_type": "urn:ietf:params:oauth:client-assertion-type:jwt-bearer",
+        "client_assertion": "fixture-es256-assertion"
       }
     },
     "response": {
@@ -22,7 +24,7 @@
       "body": {
         "access_token": "fixture-access-token",
         "token_type": "Bearer",
-        "expires_in": 90
+        "expires_in": 300
       }
     }
   },

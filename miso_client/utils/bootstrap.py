@@ -15,6 +15,7 @@ from .bootstrap_credentials import validate_settings
 from .bootstrap_runtime import SecretsRuntime
 from .bootstrap_transport import BrokerTransport
 from .config_loader import load_config
+from .managed_token_manager import ManagedTokenManager
 
 
 async def _initialize_local(runtime: SecretsRuntime) -> None:
@@ -55,13 +56,15 @@ async def init_secrets(
     http_client: Optional[httpx.AsyncClient] = None,
     managed_identity: bool = False,
     managed_identity_options: Optional[ManagedIdentityOptions] = None,
+    config: Optional[MisoClientConfig] = None,
 ) -> SecretsRuntime:
     """Initialize local secrets or an explicitly enabled client-credential runtime.
 
     Args:
         http_client: Optional broker client with trust_env=False and no event hooks; caller-owned.
         managed_identity: Acquire a certificate-bound Keycloak token for controller requests.
-        managed_identity_options: Protected TLS material and issuer settings for managed mode.
+        managed_identity_options: TLS options for the explicit certificate mode from SDK 5.3.
+        config: Explicit signed-JWT configuration for the Miso 359 path.
 
     Returns:
         An initialized client and secret accessors with awaitable close.
@@ -69,6 +72,10 @@ async def init_secrets(
     Raises:
         BootstrapError: Configuration, authentication or initialization failed.
     """
+    if config is not None:
+        if managed_identity or managed_identity_options is not None:
+            raise BootstrapError("invalid-auth-mode")
+        return await _initialize_managed(config, http_client)
     if managed_identity:
         if http_client is not None:
             raise BootstrapError("invalid-bootstrap-http-client")
@@ -120,3 +127,29 @@ async def _initialize_managed_identity(
     await runtime.initialize_client(config)
     await runtime.refresh()
     runtime.start_refresh()
+
+
+async def _initialize_managed(
+    config: MisoClientConfig, http_client: Optional[httpx.AsyncClient]
+) -> SecretsRuntime:
+    """Acquire managed configuration without installing a proprietary token provider."""
+    signing = config.signing_identity
+    if signing is None:
+        raise BootstrapError("invalid-auth-mode")
+    runtime = SecretsRuntime()
+    tokens = ManagedTokenManager(signing, config.client_id)
+    try:
+        endpoint = validate_settings(config.controller_url)
+        runtime.attach_transport(
+            BrokerTransport(endpoint, config.client_id, "", http_client, tokens)
+        )
+        await tokens.initialize()
+        await runtime.refresh()
+        managed_config = config.model_copy(update={"runtime_guard": runtime.ensure_active})
+        await runtime.initialize_client(managed_config)
+        runtime.start_refresh()
+        return runtime
+    except BaseException:
+        await tokens.close()
+        await runtime.close()
+        raise

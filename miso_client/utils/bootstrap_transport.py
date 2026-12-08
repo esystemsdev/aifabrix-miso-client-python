@@ -15,6 +15,7 @@ from pydantic import SecretStr
 from ..models.bootstrap import TRY_OUTCOME_PATTERN, BootstrapError
 from .bootstrap_credentials import parse_minted_token, validate_credentials, validate_http_client
 from .bootstrap_snapshot import MAX_BODY, SnapshotClock
+from .managed_token_manager import ManagedTokenManager
 
 RETRY_STATUS = {429, 502, 503, 504}
 TRY_SECONDS = 5
@@ -69,8 +70,11 @@ class BrokerTransport:
         client_id: str,
         client_secret: str,
         http_client: Optional[httpx.AsyncClient] = None,
+        managed_tokens: Optional[ManagedTokenManager] = None,
     ) -> None:
-        validate_credentials(client_id, client_secret)
+        if managed_tokens is None:
+            validate_credentials(client_id, client_secret)
+        self.managed_tokens = managed_tokens
         if http_client is not None:
             validate_http_client(http_client)
         self.endpoint = endpoint
@@ -79,6 +83,8 @@ class BrokerTransport:
             SecretStr(client_id),
             SecretStr(client_secret),
         )
+        if managed_tokens is not None:
+            self._credentials = None
         self._token: Optional[SecretStr] = None
         self._mint_deadline = 0.0
         self._snapshot_clock: Optional[SnapshotClock] = None
@@ -123,6 +129,9 @@ class BrokerTransport:
     async def _fetch(self) -> bytes:
         if self._closed:
             raise BootstrapError("closed")
+        if self.managed_tokens is not None:
+            self._token = SecretStr(await self.managed_tokens.get_token())
+            return await self._exchange(False)
         if self._token is None:
             minted = parse_minted_token(await self._exchange(True))
             if self._closed:
@@ -164,7 +173,10 @@ class BrokerTransport:
                 value.get_secret_value() for value in self._credentials
             )
         else:
-            headers["x-client-token"] = self._request_token()
+            if self.managed_tokens is not None:
+                headers["Authorization"] = "Bearer " + self._request_token()
+            else:
+                headers["x-client-token"] = self._request_token()
         return httpx.Request(
             "POST",
             self._mint_endpoint if mint else self.endpoint,
@@ -220,3 +232,5 @@ class BrokerTransport:
         self.invalidate()
         if self._owned:
             await self.client.aclose()
+        if self.managed_tokens is not None:
+            await self.managed_tokens.close()

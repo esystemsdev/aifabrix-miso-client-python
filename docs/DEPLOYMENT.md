@@ -1,5 +1,8 @@
 # Deployment Guide
 
+For the Miso 359 signing-key path, see [Managed identity and legacy compatibility](managed-identity.md).
+Existing client ID/secret authentication remains supported until Miso retires it; SDK removal follows later.
+
 This guide explains how to deploy the `miso-client` Python package to PyPI and set up automated workflows.
 
 ## Prerequisites

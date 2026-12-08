@@ -1,8 +1,124 @@
-"""Server-only configuration for certificate-bound Keycloak workloads."""
+"""Explicit, immutable managed identity configuration and policy contracts."""
 
-from urllib.parse import urlsplit
+from typing import Dict, List, Optional
+from urllib.parse import quote, urlsplit
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+
+from ..errors import AuthenticationError
+
+
+class ManagedIdentityError(AuthenticationError):
+    """Value-free managed authentication failure safe for application diagnostics."""
+
+    def __init__(self, code: str):
+        super().__init__(code, auth_method="bearer")
+        self.code = code
+
+
+def trusted_url(value: str) -> str:
+    """Validate a configured HTTPS destination without credentials or URL parameters."""
+    parsed = urlsplit(value)
+    if (
+        parsed.scheme != "https"
+        or not parsed.hostname
+        or parsed.username
+        or parsed.password
+        or parsed.query
+        or parsed.fragment
+        or "\\" in value
+    ):
+        raise ValueError("Managed identity requires a trusted HTTPS URL")
+    return value.rstrip("/")
+
+
+class ManagedIdentityConfig(BaseModel):
+    """Select app-owned signing explicitly; absence preserves legacy authentication.
+
+    Args:
+        application_key: Application constant supplied in code.
+        server_url: Trusted internal Keycloak base URL.
+        realm: Keycloak realm name.
+        controller_audience: Miso's KEYCLOAK_CLIENT_ID.
+        public_server_url: Public issuer base, if different from internal transport.
+        key_id: Versionless Azure Key Vault key identifier; absent selects Docker's fixed file.
+        azure_client_id: Optional existing user-assigned managed identity client ID.
+        receivers: Trusted receiver application keys mapped to their API base URLs.
+    """
+
+    model_config = ConfigDict(frozen=True, extra="forbid", hide_input_in_errors=True)
+    application_key: str = Field(min_length=1)
+    server_url: str
+    realm: str = Field(min_length=1)
+    controller_audience: str = Field(min_length=1)
+    public_server_url: Optional[str] = None
+    key_id: Optional[str] = None
+    azure_client_id: Optional[str] = None
+    receivers: Dict[str, str] = Field(default_factory=dict)
+
+    @model_validator(mode="after")
+    def validate_destinations(self) -> "ManagedIdentityConfig":
+        """Reject untrusted transport and versioned Azure configuration."""
+        trusted_url(self.server_url)
+        if self.public_server_url:
+            trusted_url(self.public_server_url)
+        for key, url in self.receivers.items():
+            if not key.strip():
+                raise ValueError("Receiver application key is required")
+            trusted_url(url)
+        if self.key_id:
+            trusted_url(self.key_id)
+            parts = urlsplit(self.key_id).path.split("/")
+            if len(parts) != 3 or parts[1] != "keys" or not parts[2]:
+                raise ValueError("Azure key ID must be versionless")
+        return self
+
+    @property
+    def issuer(self) -> str:
+        """Exact public realm issuer used in assertions and access-token verification."""
+        return trusted_url(self.public_server_url or self.server_url) + self.realm_path
+
+    @property
+    def realm_path(self) -> str:
+        """Encoded realm path shared by trusted token and JWKS transports."""
+        return "/realms/" + quote(self.realm, safe="")
+
+    @property
+    def token_endpoint(self) -> str:
+        """Configured Keycloak grant endpoint; never derived from token claims."""
+        return trusted_url(self.server_url) + self.realm_path + "/protocol/openid-connect/token"
+
+    @property
+    def jwks_endpoint(self) -> str:
+        """Configured Keycloak verification-key endpoint."""
+        return trusted_url(self.server_url) + self.realm_path + "/protocol/openid-connect/certs"
+
+
+class PolicyApplication(BaseModel):
+    """Authoritative application binding returned by Miso."""
+
+    model_config = ConfigDict(extra="forbid", strict=True, frozen=True)
+    id: str = Field(min_length=1)
+    key: str = Field(min_length=1)
+
+
+class PolicyReceiver(PolicyApplication):
+    """Receiver installation to which the policy applies."""
+
+    environmentId: str = Field(min_length=1)
+
+
+class ReceiverPolicy(BaseModel):
+    """Validated receiver policy payload (not an unverified token claim)."""
+
+    model_config = ConfigDict(extra="forbid", strict=True, frozen=True, hide_input_in_errors=True)
+    authenticated: bool
+    application: PolicyApplication
+    environment: PolicyApplication
+    receiver: PolicyReceiver
+    permissions: List[str]
+    expiresAt: str
+    maxAgeSeconds: int = Field(ge=0, le=60)
 
 
 def trusted_https_url(value: str) -> str:

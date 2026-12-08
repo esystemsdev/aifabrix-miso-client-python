@@ -21,6 +21,7 @@ from .bootstrap_snapshot import (
     Snapshot,
     SnapshotClock,
     parse_configuration_snapshot,
+    parse_managed_snapshot,
     parse_snapshot,
     timestamp,
 )
@@ -142,6 +143,8 @@ class SecretsRuntime(ApplicationTokenProvider):
         if self._client is not None:
             internal = self._client.http_client.get_internal_client()
             internal.token_manager.clear_token()
+            if internal.managed_tokens is not None:
+                internal.managed_tokens.clear_token()
             if internal.client is not None:
                 internal.client.headers.pop("x-client-token", None)
         for listener in tuple(self._invalidations):
@@ -223,6 +226,10 @@ class SecretsRuntime(ApplicationTokenProvider):
     async def get_token(self) -> str:
         """Return a valid token, refreshing only within the shared retry budget."""
         self.ensure_active()
+        if self._transport is not None and self._transport.managed_tokens is not None:
+            token = await self._transport.managed_tokens.get_token()
+            self.ensure_active()
+            return token
         if not isinstance(self._snapshot, Snapshot) or self._clock is None:
             raise BootstrapError("token-unavailable")
         if (
@@ -268,8 +275,11 @@ class SecretsRuntime(ApplicationTokenProvider):
 
     async def _fetch_snapshot(self) -> ConfigurationSnapshot:
         if self._transport is not None:
-            return parse_snapshot(await self._transport.fetch(), time.time())
-        if self._client is not None and self._client.config.managed_identity:
+            body = await self._transport.fetch()
+            if self._transport.managed_tokens is not None:
+                return parse_managed_snapshot(body, time.time())
+            return parse_snapshot(body, time.time())
+        if self._client is not None and self._client.config.managed_identity is True:
             internal = self._client.http_client.get_internal_client()
             try:
                 body = await asyncio.wait_for(internal.fetch_managed_configuration(), timeout=30)

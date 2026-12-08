@@ -7,6 +7,8 @@ fixture="$miso_root/packages/miso-controller/tests"
 test -f "$fixture/e2e/managed-identity-sdk.mts"
 cmp "$sdk_root/tests/fixtures/managed-identity/sdk-oauth-contract.json" \
   "$fixture/fixtures/managed-identity/sdk-oauth-contract.json"
+cmp "$sdk_root/tests/fixtures/managed-identity/receiver-policy-contract.json" \
+  "$fixture/fixtures/managed-identity/receiver-policy-contract.json"
 cd "$sdk_root"
 mkdir -p .temp/validation
 wheel_dir="$(mktemp -d "$sdk_root/.temp/validation/49-wheel.XXXXXX")"
@@ -17,6 +19,6 @@ python3 -m venv .temp/49-installed
   "$wheel_dir"/*.whl
 .temp/49-installed/bin/python -I scripts/validate_bootstrap_package.py
 export MISO_MANAGED_SDK_PYTHON="$sdk_root/.temp/49-installed/bin/python"
-export MISO_MANAGED_SDK_ADAPTER="$sdk_root/tests/e2e/managed-workload.py"
+export MISO_MANAGED_SDK_ADAPTER="$sdk_root/scripts/validate_managed_live_adapter.py"
 cd "$miso_root"
 pnpm run test-live-managed-identity
