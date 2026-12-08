@@ -73,7 +73,12 @@ from .models.filter_schema import (
     FilterFieldDefinition,
     FilterSchema,
 )
-from .models.managed_identity import ManagedIdentityOptions
+from .models.managed_identity import (
+    ManagedIdentityConfig,
+    ManagedIdentityError,
+    ManagedIdentityOptions,
+    ReceiverPolicy,
+)
 
 # Pagination models
 from .models.pagination import Meta, PaginatedListResponse
@@ -93,6 +98,7 @@ from .services.cache import CacheService
 from .services.encryption import EncryptionService
 from .services.logger import LoggerService
 from .services.logger_chain import LoggerChain
+from .services.managed_receiver import ManagedReceiver
 from .services.permission import PermissionService
 from .services.redis import RedisService
 from .services.role import RoleService
@@ -102,7 +108,7 @@ from .services.unified_logger import UnifiedLogger
 from .utils.audit_log_queue import AuditLogQueue
 from .utils.bootstrap import init_secrets
 from .utils.bootstrap_runtime import SecretsRuntime
-from .utils.config_loader import load_config
+from .utils.config_loader import load_config, load_managed_config
 from .utils.controller_url_resolver import is_browser, resolve_controller_url
 from .utils.data_masker import DataMasker
 from .utils.environment_token import get_environment_token
@@ -166,7 +172,7 @@ from .utils.user_token_refresh import (
     normalize_expires_at,
 )
 
-__version__ = "5.3.0"
+__version__ = "5.4.0"
 __author__ = "AI Fabrix Team"
 __license__ = "MIT"
 
@@ -183,6 +189,11 @@ __all__ = [
     "RedisConfig",
     "MisoClientConfig",
     "ManagedIdentityOptions",
+    "ManagedIdentityConfig",
+    "ManagedIdentityError",
+    "ManagedReceiver",
+    "ReceiverPolicy",
+    "load_managed_config",
     "UserInfo",
     "AuthResult",
     "AuthStrategy",

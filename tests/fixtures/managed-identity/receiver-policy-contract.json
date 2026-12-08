@@ -1,0 +1,27 @@
+{
+  "request": {
+    "method": "POST",
+    "path": "/api/v1/auth/validate",
+    "headers": { "Authorization": "Bearer fixture-receiver-token" },
+    "body": { "token": "fixture-caller-token" }
+  },
+  "response": {
+    "authenticated": true,
+    "application": { "id": "caller-app", "key": "miso-controller" },
+    "environment": { "id": "caller-environment", "key": "miso" },
+    "receiver": {
+      "id": "receiver-app",
+      "key": "dataplane",
+      "environmentId": "receiver-environment"
+    },
+    "permissions": ["users:sync"],
+    "expiresAt": "2030-01-01T00:05:00.000Z",
+    "maxAgeSeconds": 60
+  },
+  "cache": {
+    "key": ["application.id", "receiver.id", "receiver.environmentId"],
+    "maxAgeSeconds": 60,
+    "neverAfter": "expiresAt",
+    "useCache": false
+  }
+}

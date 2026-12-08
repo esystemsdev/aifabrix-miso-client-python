@@ -112,15 +112,23 @@ def method_on_wire(request: httpx.Request) -> str:
 
 @pytest.mark.parametrize("order", [("bearer", "client-token"), ("client-token", "bearer")])
 @pytest.mark.parametrize("verb", ["GET", "POST"])
-async def test_401_falls_back_through_transport(
+async def test_401_never_escalates_a_rejected_user(
     sdk: MisoClient, wire: Wire, order: tuple[AuthMethod, AuthMethod], verb: Literal["GET", "POST"]
 ) -> None:
-    """The second configured method must run after a real HTTP 401 conversion."""
+    """A rejected user stops; explicitly legacy-first strategies retain their ordering."""
     wire.respond = lambda req: (
         httpx.Response(401, json=problem())
         if method_on_wire(req) == order[0]
         else httpx.Response(200, json={"ok": True})
     )
+    if order[0] == "bearer":
+        with pytest.raises(MisoClientError) as caught:
+            await sdk.request_with_auth_strategy(
+                verb, ENDPOINT, AuthStrategy(methods=list(order), bearerToken="synthetic-bearer")
+            )
+        assert caught.value.status_code == 401
+        assert [method_on_wire(req) for req in wire.requests] == ["bearer"]
+        return
     result = await sdk.request_with_auth_strategy(
         verb, ENDPOINT, AuthStrategy(methods=list(order), bearerToken="synthetic-bearer")
     )
@@ -168,13 +176,13 @@ async def test_transport_failure_does_not_try_another_method(sdk: MisoClient, wi
     assert len(wire.requests) == 1
 
 
-async def test_exhausted_methods_preserve_last_diagnostic(sdk: MisoClient, wire: Wire) -> None:
+async def test_rejected_user_preserves_original_diagnostic(sdk: MisoClient, wire: Wire) -> None:
     wire.respond = lambda _: httpx.Response(401, json=problem())
     with pytest.raises(MisoClientError) as caught:
         await sdk.request_with_auth_strategy(
             "POST", ENDPOINT, AuthStrategy(methods=["bearer", "client-token"], bearerToken="test")
         )
-    assert [method_on_wire(req) for req in wire.requests] == ["bearer", "client-token"]
+    assert [method_on_wire(req) for req in wire.requests] == ["bearer"]
     assert caught.value.status_code == 401
     assert caught.value.auth_method == "client-token"
     assert caught.value.error_body is not None

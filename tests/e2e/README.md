@@ -12,16 +12,15 @@ PostgreSQL fixture; it does not use a developer login, shared database or deploy
 controller. Its containers and temporary certificates are removed by the Miso
 runner on exit.
 
-The SDK runner compares the vendored OAuth contract fixture byte-for-byte with
+The SDK runner compares the OAuth and receiver policy fixtures byte for byte with
 Miso, builds a wheel, installs locked runtime dependencies and that wheel in an
 isolated environment, and runs the installed-package smoke check. Miso then starts
-`managed-workload.py` through the optional `MISO_MANAGED_SDK_PYTHON` and
-`MISO_MANAGED_SDK_ADAPTER` test hooks. Fixture addresses and certificate paths go
+`scripts/validate_managed_live_adapter.py` through the optional `MISO_MANAGED_SDK_PYTHON` and
+`MISO_MANAGED_SDK_ADAPTER` test hooks. Fixture endpoints, the test CA and signing key paths go
 through stdin. Tokens stay in memory and never appear in the IPC protocol.
 
-The adapter exercises real certificate-bound issuance, role discovery, missing
-and wrong peer-certificate denial, configuration-only bootstrap, expiry-aware
-renewal, and denial of the same cached bearer after Miso commits grant revocation.
+The adapter exercises real Keycloak Signed JWT issuance, role discovery, wrong signing key refusal,
+configuration-only bootstrap, token renewal, and denial of the same cached bearer after Miso commits grant revocation.
 It observes real HTTP calls without mocking the issuer or receiving server.
 Offline tests additionally cover legacy compatibility, concurrent acquisition,
 credential replacement, tenant-claim non-selection, malformed responses and

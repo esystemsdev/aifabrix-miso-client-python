@@ -8,7 +8,7 @@ with open("README.md", "r", encoding="utf-8") as fh:
 
 setup(
     name="miso-client",
-    version="5.3.0",
+    version="5.4.0",
     author="AI Fabrix Team",
     author_email="team@aifabrix.ai",
     description="Python client SDK for AI Fabrix authentication, authorization, and logging",
@@ -46,6 +46,7 @@ setup(
         "python-dotenv>=1.0.0",
     ],
     extras_require={
+        "azure": ["azure-identity>=1.15.0", "azure-keyvault-keys>=4.9.0", "aiohttp>=3.9.0"],
         "dev": [
             "pytest>=7.4.3",
             "pytest-asyncio>=0.21.1",

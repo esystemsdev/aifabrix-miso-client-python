@@ -1,5 +1,8 @@
 # Performance and Reducing Controller Calls
 
+For the Miso 359 signing-key path, see [Managed identity and legacy compatibility](managed-identity.md).
+Existing client ID/secret authentication remains supported until Miso retires it; SDK removal follows later.
+
 This document describes how the Miso Client SDK reduces the number of calls to the miso-controller through caching and batching. Fewer controller calls improve performance and help avoid rate limits (e.g. HTTP 429).
 
 ## Cached Operations

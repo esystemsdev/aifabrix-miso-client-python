@@ -224,6 +224,9 @@ class RoleService(ApplicationContextMixin):
 
         """
         try:
+            if self.config.signing_identity is not None:
+                environment, application = self._get_request_context()
+                return await self._fetch_roles(token, environment, application, auth_strategy)
             user_id = extract_user_id(token)
             cache_key = self._build_cache_key(user_id)
             cached_roles = await self._get_cached_roles(cache_key)

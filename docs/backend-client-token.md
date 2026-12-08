@@ -1,5 +1,8 @@
 # Backend client-token endpoint for any app
 
+For the Miso 359 signing-key path, see [Managed identity and legacy compatibility](managed-identity.md).
+Existing client ID/secret authentication remains supported until Miso retires it; SDK removal follows later.
+
 This endpoint is for legacy client-token deployments. Workloads using the
 server-only Keycloak transport use managed identity and get HTTP 403 from the
 FastAPI or Flask client-token helper. See [Secret initialization with Miso](client-credential-bootstrap.md).

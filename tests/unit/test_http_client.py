@@ -1151,8 +1151,8 @@ class TestInternalHttpClient:
             http_client.client.get.assert_called_once()
 
     @pytest.mark.asyncio
-    async def test_request_with_auth_strategy_401_retry(self, http_client):
-        """Test request_with_auth_strategy retries with next method on 401."""
+    async def test_request_with_auth_strategy_user_401_stops(self, http_client):
+        """A user denial never retries with the more privileged application identity."""
         from miso_client.models.config import AuthStrategy
 
         await http_client._initialize_client()
@@ -1194,12 +1194,9 @@ class TestInternalHttpClient:
 
         with patch.object(http_client, "request", new_callable=AsyncMock, side_effect=mock_request):
             with patch.object(http_client, "_ensure_client_token", new_callable=AsyncMock):
-                result = await http_client.request_with_auth_strategy(
-                    "GET", "/api/test", auth_strategy
-                )
-
-                assert result == {"data": "success"}
-                assert call_count == 2  # Should retry with second method
+                with pytest.raises(httpx.HTTPStatusError):
+                    await http_client.request_with_auth_strategy("GET", "/api/test", auth_strategy)
+                assert call_count == 1
 
     @pytest.mark.asyncio
     async def test_request_with_auth_strategy_does_not_retry_on_503(self, http_client):
@@ -1254,12 +1251,12 @@ class TestInternalHttpClient:
 
         with patch.object(http_client, "request", new_callable=AsyncMock, side_effect=mock_request):
             with patch.object(http_client, "_ensure_client_token", new_callable=AsyncMock):
-                with pytest.raises(MisoClientError) as exc_info:
+                with pytest.raises(httpx.HTTPStatusError) as exc_info:
                     await http_client.request_with_auth_strategy("GET", "/api/test", auth_strategy)
 
                 error = exc_info.value
-                assert "All authentication methods failed" in str(error)
-                assert error.status_code == 401
+                assert str(error) == "401"
+                assert error.response.status_code == 401
 
     @pytest.mark.asyncio
     async def test_request_with_auth_strategy_no_methods(self, http_client):

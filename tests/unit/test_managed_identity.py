@@ -28,7 +28,9 @@ from miso_client.utils.fastapi_endpoints import create_fastapi_client_token_endp
 from miso_client.utils.flask_endpoints import create_flask_client_token_endpoint
 
 CONTRACT = json.loads(
-    (Path(__file__).parents[1] / "fixtures/managed-identity/sdk-oauth-contract.json").read_text()
+    (
+        Path(__file__).parents[1] / "fixtures/managed-identity/sdk-oauth-certificate-contract.json"
+    ).read_text()
 )
 CONTROLLER = "https://controller.example/miso"
 ISSUER = CONTRACT["cacheScope"]["issuer"]

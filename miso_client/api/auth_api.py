@@ -80,7 +80,7 @@ class AuthApi:
         if state:
             params["state"] = state
 
-        if self.http_client.config.managed_identity is True:
+        if self.http_client.config.managed_identity:
             response = await self.http_client.get(
                 self.LOGIN_ENDPOINT, params=params, anonymous=True
             )

@@ -5,6 +5,8 @@ from typing import Any, Awaitable, Callable, Dict, Literal, Optional, Tuple, cas
 
 import httpx
 
+from .managed_request import ManagedRequestAuth
+
 Body = Tuple[Optional[Any], Optional[Any], Optional[Any], Optional[Any]]
 
 
@@ -35,10 +37,17 @@ async def dispatch_with_body(
     url: str,
     body: Body,
     kwargs: Dict[str, Any],
+    managed: Optional[ManagedRequestAuth] = None,
 ) -> httpx.Response:
     """Dispatch POST/PUT/PATCH request with one selected body style."""
     json_body, content, data_from_kwargs, files = body
     caller = cast(Callable[..., Awaitable[httpx.Response]], getattr(client, method))
+    if managed is not None:
+
+        async def send(url: str, **options: Any) -> httpx.Response:
+            return await managed.request(client, method.upper(), url, **options)
+
+        caller = send
     if json_body is not None:
         return await caller(url, json=json_body, **kwargs)
     if content is not None:
