@@ -4,10 +4,13 @@ This module provides a secure server-side wrapper for fetching environment token
 with origin validation and ISO 27001 compliant audit logging.
 """
 
+import logging
 from typing import Any
 
 from ..errors import AuthenticationError
+from ..models.managed_identity import ManagedIdentityConfig
 from ..services.logger import LoggerService
+from .client_token_manager import ClientTokenManager
 from .data_masker import DataMasker
 from .origin_validator import validate_origin
 
@@ -79,6 +82,28 @@ async def _resolve_allowed_origins(miso_client: Any, logger: LoggerService) -> A
 
 async def _request_environment_token(miso_client: Any) -> str:
     """Request environment token from auth service."""
+    config = miso_client.config
+    if isinstance(getattr(config, "managed_identity", None), ManagedIdentityConfig):
+        if not config.client_secret:
+            raise AuthenticationError("legacy_browser_credentials_missing")
+        legacy = config.model_copy(
+            update={
+                "managed_identity": None,
+                "client_id": config.client_id.removesuffix("-key"),
+                "application_token_provider": None,
+            }
+        )
+        manager = ClientTokenManager(legacy)
+        logging.getLogger(__name__).warning(
+            "Legacy browser token mint using retained MISO_CLIENTSECRET"
+        )
+        try:
+            return await manager.get_client_token()
+        except Exception:
+            pass  # Discard legacy transport diagnostics at the managed browser boundary.
+        finally:
+            await manager.close()
+        raise AuthenticationError("legacy_browser_token_unavailable")
     token: str = await miso_client.auth.get_environment_token()
     return token
 

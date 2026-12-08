@@ -8,6 +8,7 @@ import httpx
 
 from ..errors import AuthenticationError, ConnectionError, MisoClientError
 from ..models.config import AuthMethod, AuthStrategy
+from ..models.managed_identity import ManagedIdentityError
 from .auth_strategy import AuthStrategyHandler
 from .bootstrap_auth import BOOTSTRAP_AUTH_ERRORS
 
@@ -41,6 +42,19 @@ class AuthStrategyRequestsMixin:
         **kwargs: Any,
     ) -> Any:
         """Make authenticated request with Bearer token."""
+        if self.config.managed_identity is not None:
+            if not token or any(char.isspace() for char in token):
+                raise ManagedIdentityError("token_invalid")
+            if auth_strategy is not None and auth_strategy.methods != ["bearer"]:
+                raise ManagedIdentityError("invalid_principal")
+            headers = httpx.Headers(kwargs.pop("headers", {}))
+            existing = headers.get("authorization")
+            if existing is not None and existing != "Bearer " + token:
+                raise ManagedIdentityError("conflicting_credentials")
+            headers["Authorization"] = "Bearer " + token
+            return await self.request(
+                method, url, data, headers=headers, principal="bearer", **kwargs
+            )
         auth_strategy = self._resolve_auth_strategy(token, auth_strategy)
         return await self.request_with_auth_strategy(method, url, auth_strategy, data, **kwargs)
 
@@ -61,6 +75,12 @@ class AuthStrategyRequestsMixin:
         **kwargs: Any,
     ) -> Any:
         """Make request using auth strategy fallback order."""
+        if self.config.managed_identity is not None:
+            if auth_strategy.methods != ["bearer"] or not auth_strategy.bearerToken:
+                raise ManagedIdentityError("invalid_principal")
+            return await self.authenticated_request(
+                method, url, auth_strategy.bearerToken, data, **kwargs
+            )
         if self.config.runtime_guard is not None:
             self.config.runtime_guard()
         await self._initialize_client()
@@ -114,6 +134,8 @@ class AuthStrategyRequestsMixin:
             and (error.error_body or {}).get("code") in BOOTSTRAP_AUTH_ERRORS
         ):
             return False
+        if auth_method == "bearer":
+            return False  # A rejected user must never retry as the application.
         if status != 401:
             return False
         self._clear_client_token_on_401(auth_method)

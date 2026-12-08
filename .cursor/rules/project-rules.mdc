@@ -3,6 +3,38 @@ alwaysApply: true
 ---
 # AI Fabrix Miso Client SDK - Cursor Rules - ISO 27001 Compliant Development Standards
 
+## Route by task
+
+| Task | Read or invoke |
+| --- | --- |
+| SDK implementation and tests | Architecture Patterns, Testing Conventions, and Security Guidelines in `.cursor/rules/project-rules.mdc` |
+| Application authentication and bootstrap | Managed identity and transition scope below and `docs/managed-identity.md` |
+| Validate a plan before coding | `$miso-client-python-validate-plan` |
+| Validate completed work or archive readiness | `$miso-client-python-validate-implementation` |
+| Run and repair the local quality gate | `$miso-client-python-validate-tests` |
+| Review code against SDK rules | `$miso-client-python-validate-code` |
+| Prepare or publish a release | `$miso-client-python-repair-release`, then `$miso-client-python-push-release-branch`, then `$miso-client-python-push-github` after merge |
+| Verify a published release | `$miso-client-python-verify-release` |
+| Edit skills or refresh adapters | `AGENTS.md` and `.cursor/skills/` |
+
+## Managed identity and transition scope (plan 49.0)
+
+- Both paths are supported: existing client ID/secret authentication remains legacy; explicit
+  `managed_identity=ManagedIdentityConfig(...)` or `load_managed_config(...)` selects app-owned
+  ES256 private_key_jwt signing. Do not infer the mode from key presence or a failed request.
+- The client-token, x-client-token and decode-only examples below describe **legacy** behavior.
+  Managed tokens require trusted RS256 signature/issuer/audience/expiry verification and current
+  Miso receiver policy; decoded user IDs/roles cannot authorize managed calls or policy-cache hits.
+- Each managed request carries one chosen Bearer principal. User rejection never retries as the
+  application, and managed failure never acquires a legacy token. Anonymous requests acquire neither.
+- Docker reads only /mnt/miso-key/signing-key.pem (owner-only P-256 PKCS #8); Azure signs with the
+  app's own managed identity and versionless MISO_CLIENT_KEY_ID. Never generate or deliver keys.
+- Managed bootstrap has no clientId/clientToken/clientTokenExpiresAt; configuration lease and
+  access-token renewal remain independent. Receiver policy expires within 60 seconds or token expiry.
+- Legacy browser helpers mint only legacy tokens; never return a managed service token to a browser.
+- Miso removes legacy server paths and secrets first. A later SDK release removes compatibility.
+  Fix forward only; no rollback. Preserve legacy behavior until that gate.
+
 ## Project Overview
 
 This is the AI Fabrix Miso Client SDK - a Python SDK for authentication, authorization, and logging with the Miso Controller. The SDK provides:

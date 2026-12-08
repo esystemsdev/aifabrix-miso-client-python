@@ -16,7 +16,14 @@ from ..models.bootstrap import (
     InvalidationHandler,
     InvalidationReason,
 )
-from .bootstrap_snapshot import Snapshot, SnapshotClock, parse_snapshot, timestamp
+from .bootstrap_snapshot import (
+    ConfigurationSnapshot,
+    Snapshot,
+    SnapshotClock,
+    parse_managed_snapshot,
+    parse_snapshot,
+    timestamp,
+)
 from .bootstrap_transport import BrokerTransport
 from .shared_task import await_shared
 
@@ -55,7 +62,7 @@ class SecretsRuntime(ApplicationTokenProvider):
         self._values = dict(values or {})
         self.secrets = SecretAccessor(self)
         self._reason: Optional[InvalidationReason] = None
-        self._snapshot: Optional[Snapshot] = None
+        self._snapshot: Optional[ConfigurationSnapshot] = None
         self._clock: Optional[SnapshotClock] = None
         self._transport: Optional[BrokerTransport] = None
         self._changes: List[ChangeHandler] = []
@@ -94,7 +101,7 @@ class SecretsRuntime(ApplicationTokenProvider):
     @property
     def client_identifier(self) -> str:
         """Read the validated compatibility identifier without exposing tokens."""
-        if self._snapshot is None:
+        if not isinstance(self._snapshot, Snapshot):
             raise BootstrapError("not-initialized")
         return self._snapshot.clientId
 
@@ -135,6 +142,8 @@ class SecretsRuntime(ApplicationTokenProvider):
         if self._client is not None:
             internal = self._client.http_client.get_internal_client()
             internal.token_manager.clear_token()
+            if internal.managed_tokens is not None:
+                internal.managed_tokens.clear_token()
             if internal.client is not None:
                 internal.client.headers.pop("x-client-token", None)
         for listener in tuple(self._invalidations):
@@ -160,19 +169,21 @@ class SecretsRuntime(ApplicationTokenProvider):
         if handler in listeners:
             listeners.remove(handler)
 
-    def install(self, snapshot: Snapshot) -> None:
+    def install(self, snapshot: ConfigurationSnapshot) -> None:
         """Install a validated snapshot atomically and notify key changes."""
         if self._reason is not None:
             raise BootstrapError(self._reason)
         if (self._context is not None and self._context != snapshot.context) or (
-            self._snapshot is not None and self._snapshot.clientId != snapshot.clientId
+            isinstance(self._snapshot, Snapshot)
+            and isinstance(snapshot, Snapshot)
+            and self._snapshot.clientId != snapshot.clientId
         ):
             self.invalidate("protocol-error")
             raise BootstrapError("protocol-error")
         values = {key: value.get_secret_value() for key, value in snapshot.configuration.items()}
         changed = self._changed_keys(values)
         clock = SnapshotClock(snapshot, time.time(), time.monotonic())
-        if self._transport is not None:
+        if self._transport is not None and isinstance(snapshot, Snapshot):
             self._transport.install_token(snapshot.clientToken, clock)
         self._snapshot, self._context, self._values = snapshot, snapshot.context, values
         self._clock = clock
@@ -201,7 +212,7 @@ class SecretsRuntime(ApplicationTokenProvider):
             self.invalidate("authorization-denied")
             return
         self.ensure_active()
-        if self._snapshot is None:
+        if not isinstance(self._snapshot, Snapshot):
             return
         current = self._snapshot.clientToken.get_secret_value()
         if token is not None and token != current:
@@ -215,7 +226,11 @@ class SecretsRuntime(ApplicationTokenProvider):
     async def get_token(self) -> str:
         """Return a valid token, refreshing only within the shared retry budget."""
         self.ensure_active()
-        if self._snapshot is None or self._clock is None:
+        if self._transport is not None and self._transport.managed_tokens is not None:
+            token = await self._transport.managed_tokens.get_token()
+            self.ensure_active()
+            return token
+        if not isinstance(self._snapshot, Snapshot) or self._clock is None:
             raise BootstrapError("token-unavailable")
         if (
             self._clock.now(time.time(), time.monotonic()) >= self._clock.token
@@ -245,7 +260,11 @@ class SecretsRuntime(ApplicationTokenProvider):
         generation = self._generation
         try:
             body = await self._transport.fetch()
-            snapshot = parse_snapshot(body, time.time())
+            snapshot = (
+                parse_managed_snapshot(body, time.time())
+                if self._transport.managed_tokens is not None
+                else parse_snapshot(body, time.time())
+            )
             if generation == self._generation:
                 self.ensure_active()
                 self.install(snapshot)

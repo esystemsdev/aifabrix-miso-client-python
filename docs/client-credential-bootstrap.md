@@ -1,5 +1,8 @@
 # Secret initialization with client credentials
 
+For the Miso 359 signing-key path, see [Managed identity and legacy compatibility](managed-identity.md).
+Existing client ID/secret authentication remains supported until Miso retires it; SDK removal follows later.
+
 Initialize the runtime at your application's async startup boundary, before constructing
 connections that consume secrets:
 

@@ -24,19 +24,24 @@ RESERVED_KEYS = {
 }
 
 
-class Snapshot(BaseModel):
+class ConfigurationSnapshot(BaseModel):
     """Confidential validated response; values never appear in repr/dumps."""
 
     model_config = ConfigDict(extra="forbid", strict=True, hide_input_in_errors=True)
     protocolVersion: StrictInt
     issuedAt: str
     context: BootstrapContext
-    clientId: str = Field(min_length=1, max_length=256)
-    clientToken: SecretStr = Field(repr=False, exclude=True)
-    clientTokenExpiresAt: str
     configuration: Dict[str, SecretStr] = Field(repr=False, exclude=True)
     refreshAfter: str
     expiresAt: str
+
+
+class Snapshot(ConfigurationSnapshot):
+    """Legacy snapshot carries its own proprietary token."""
+
+    clientId: str = Field(min_length=1, max_length=256)
+    clientToken: SecretStr = Field(repr=False, exclude=True)
+    clientTokenExpiresAt: str
 
 
 def unique_object(pairs: List[Tuple[str, object]]) -> Dict[str, object]:
@@ -56,22 +61,28 @@ def timestamp(value: str) -> float:
     return datetime.fromisoformat(value.replace("Z", "+00:00")).timestamp()
 
 
-def _validate_values(snapshot: Snapshot, now: float) -> None:
+def _validate_values(snapshot: ConfigurationSnapshot, now: float) -> None:
     """Enforce fixed v1 types, bounds and timing policy."""
     issued = timestamp(snapshot.issuedAt)
     if snapshot.protocolVersion != 1 or abs(now - issued) > 30:
         raise ValueError("protocol or clock")
     for value, delta in (
         (snapshot.refreshAfter, 120),
-        (snapshot.clientTokenExpiresAt, 300),
         (snapshot.expiresAt, 900),
     ):
         if timestamp(value) != issued + delta:
             raise ValueError("invalid deadline")
     if timestamp(snapshot.refreshAfter) <= now:
         raise ValueError("past refresh")
-    token = snapshot.clientToken.get_secret_value()
-    if not token or len(token) > 65536 or len(snapshot.configuration) > 256:
+    if isinstance(snapshot, Snapshot):
+        token = snapshot.clientToken.get_secret_value()
+        if (
+            not token
+            or len(token) > 65536
+            or timestamp(snapshot.clientTokenExpiresAt) != issued + 300
+        ):
+            raise ValueError("invalid token")
+    if len(snapshot.configuration) > 256:
         raise ValueError("invalid bounds")
     for name, secret in snapshot.configuration.items():
         if not re.fullmatch(r"[A-Z][A-Z0-9_]{0,127}", name) or name in RESERVED_KEYS:
@@ -113,8 +124,10 @@ def parse_snapshot(body: bytes, now: float) -> Snapshot:
 class SnapshotClock:
     """Conservative deadlines that cannot be extended by a wall-clock rollback."""
 
-    def __init__(self, snapshot: Snapshot, wall: float, monotonic: float):
-        self.token = timestamp(snapshot.clientTokenExpiresAt) - 30
+    def __init__(self, snapshot: ConfigurationSnapshot, wall: float, monotonic: float):
+        self.token = (
+            timestamp(snapshot.clientTokenExpiresAt) - 30 if isinstance(snapshot, Snapshot) else 0
+        )
         self.secrets = timestamp(snapshot.expiresAt) - 30
         self.wall = wall
         self.monotonic = monotonic
@@ -122,3 +135,61 @@ class SnapshotClock:
     def now(self, wall: float, monotonic: float) -> float:
         """Return the later of wall time and monotonic elapsed time."""
         return max(wall, self.wall + max(0, monotonic - self.monotonic))
+
+
+def parse_managed_snapshot(body: bytes, now: float) -> ConfigurationSnapshot:
+    """Parse the strict six-field managed variant, refusing legacy token fields."""
+    try:
+        if len(body) > MAX_BODY:
+            raise ValueError("oversize")
+        raw: object = json.loads(body, object_pairs_hook=unique_object)
+        if not isinstance(raw, dict):
+            raise ValueError("envelope")
+        envelope = cast(Dict[str, object], raw)
+        if set(envelope) != {"success", "data"} or envelope.get("success") is not True:
+            raise ValueError("envelope")
+        result = ConfigurationSnapshot.model_validate(envelope.get("data"))
+        _validate_values(result, now)
+        protected = RESERVED_KEYS | {
+            "MISO_CLIENT_KEY_ID",
+            "AZURE_CLIENT_ID",
+            "KEYCLOAK_SERVER_URL",
+            "KEYCLOAK_PUBLIC_SERVER_URL",
+            "KEYCLOAK_REALM",
+            "KEYCLOAK_CLIENT_ID",
+        }
+        if any(
+            name in protected or _private_auth_value(name, value.get_secret_value())
+            for name, value in result.configuration.items()
+        ):
+            raise ValueError("authentication settings")
+        return result
+    except (ValueError, TypeError, RecursionError):
+        pass
+    raise BootstrapError("protocol-error")
+
+
+def _private_auth_value(name: str, value: str) -> bool:
+    """Match Miso's reserved private-auth names and managed credential references."""
+    normalized = re.sub("[^a-z0-9]", "", name.lower())
+    aliases = (normalized, normalized.removesuffix("keyvault"), normalized.removesuffix("vault"))
+    suffixes = (
+        "privatekey",
+        "mtlskey",
+        "tlsclientkey",
+        "clienttlskey",
+        "clientcertificatekey",
+        "workloadcredential",
+        "managedidentitycredential",
+        "misoclientsecret",
+        "misoclienttoken",
+        "jwtsecret",
+    )
+    reference = r"(?:^|[/\\])managed-identity-[a-z0-9-]+-[a-f0-9]{64}(?:\.pem|keyvault)?(?:$|[/?#])"
+    return (
+        any(alias.endswith(suffixes) for alias in aliases)
+        or bool(re.search(reference, name.strip(), re.IGNORECASE))
+        or bool(re.search(reference, value.strip(), re.IGNORECASE))
+        or "-----BEGIN PRIVATE KEY-----" in value
+        or "-----BEGIN EC PRIVATE KEY-----" in value
+    )

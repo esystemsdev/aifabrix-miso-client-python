@@ -10,6 +10,7 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 from pydantic.json_schema import SkipJsonSchema
 
 from .bootstrap import ApplicationTokenProvider
+from .managed_identity import ManagedIdentityConfig
 
 # Authentication method types
 AuthMethod = Literal["bearer", "client-token", "client-credentials", "api-key"]
@@ -90,10 +91,11 @@ class MisoClientConfig(BaseModel):
 
     controller_url: str = Field(..., description="Miso Controller base URL")
     client_id: str = Field(..., description="Client identifier for authentication")
-    model_config = ConfigDict(arbitrary_types_allowed=True)
+    model_config = ConfigDict(arbitrary_types_allowed=True, hide_input_in_errors=True)
     client_secret: Optional[str] = Field(
         default=None, repr=False, description="Legacy client secret"
     )
+    managed_identity: Optional[ManagedIdentityConfig] = Field(default=None)
     application_token_provider: SkipJsonSchema[Optional[ApplicationTokenProvider]] = Field(
         default=None, exclude=True, repr=False
     )
@@ -104,6 +106,12 @@ class MisoClientConfig(BaseModel):
     @model_validator(mode="after")
     def validate_authentication(self) -> "MisoClientConfig":
         """Require legacy credentials or one explicit token provider."""
+        if self.managed_identity is not None:
+            if not self.client_id or any(character.isspace() for character in self.client_id):
+                raise ValueError("Managed client ID is required and must not contain whitespace")
+            if self.application_token_provider is not None:
+                raise ValueError("Managed identity cannot use a legacy application token provider")
+            return self
         if self.application_token_provider is None and self.client_secret is None:
             raise ValueError("client_secret is required without an application token provider")
         if self.application_token_provider is not None and self.client_secret is not None:

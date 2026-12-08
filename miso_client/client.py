@@ -86,6 +86,8 @@ class MisoClient(SessionCookieMixin):
         """Initialize the client (connect to Redis if configured)."""
         if self.initialized:
             return
+        if self._internal_http_client.managed_tokens is not None:
+            await self._internal_http_client.managed_tokens.initialize()
         try:
             await self.redis.connect()
         except Exception:

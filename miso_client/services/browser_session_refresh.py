@@ -242,15 +242,14 @@ class BrowserSessionRefreshService:
         """
         if self.config.runtime_guard is not None:
             self.config.runtime_guard()
-        client_token = await self.http_client.get_environment_token()
-        headers = {
-            "x-client-token": client_token,
-            "cookie": f"{SESSION_COOKIE_NAME}={expired_token}",
-        }
+        headers = {"cookie": f"{SESSION_COOKIE_NAME}={expired_token}"}
+        if self.config.managed_identity is None:
+            headers["x-client-token"] = await self.http_client.get_environment_token()
         async with httpx.AsyncClient(
             base_url=resolve_controller_url(self.config),
             timeout=30.0,
-            trust_env=self.config.application_token_provider is None,
+            trust_env=self.config.application_token_provider is None
+            and self.config.managed_identity is None,
             follow_redirects=False,
             transport=self._transport,
         ) as client:

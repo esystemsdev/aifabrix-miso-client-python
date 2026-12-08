@@ -14,6 +14,7 @@ from .bootstrap_credentials import validate_settings
 from .bootstrap_runtime import SecretsRuntime
 from .bootstrap_transport import BrokerTransport
 from .config_loader import load_config
+from .managed_token_manager import ManagedTokenManager
 
 
 async def _initialize_local(runtime: SecretsRuntime) -> None:
@@ -52,6 +53,7 @@ async def _initialize_credentials(
 async def init_secrets(
     *,
     http_client: Optional[httpx.AsyncClient] = None,
+    config: Optional[MisoClientConfig] = None,
 ) -> SecretsRuntime:
     """Initialize local secrets or an explicitly enabled client-credential runtime.
 
@@ -64,6 +66,8 @@ async def init_secrets(
     Raises:
         BootstrapError: Configuration, authentication or initialization failed.
     """
+    if config is not None:
+        return await _initialize_managed(config, http_client)
     mode = os.environ.get("MISO_AUTH_MODE", "local")
     if mode not in ("local", "client-credentials"):
         raise BootstrapError("invalid-auth-mode")
@@ -92,3 +96,28 @@ async def _initialize_runtime(
         failure = BootstrapError("initialization-failed")
     await runtime.close()
     raise failure
+
+
+async def _initialize_managed(
+    config: MisoClientConfig, http_client: Optional[httpx.AsyncClient]
+) -> SecretsRuntime:
+    """Acquire managed configuration without installing a proprietary token provider."""
+    if config.managed_identity is None:
+        raise BootstrapError("invalid-auth-mode")
+    runtime = SecretsRuntime()
+    tokens = ManagedTokenManager(config.managed_identity, config.client_id)
+    try:
+        endpoint = validate_settings(config.controller_url)
+        runtime.attach_transport(
+            BrokerTransport(endpoint, config.client_id, "", http_client, tokens)
+        )
+        await tokens.initialize()
+        await runtime.refresh()
+        managed_config = config.model_copy(update={"runtime_guard": runtime.ensure_active})
+        await runtime.initialize_client(managed_config)
+        runtime.start_refresh()
+        return runtime
+    except BaseException:
+        await tokens.close()
+        await runtime.close()
+        raise

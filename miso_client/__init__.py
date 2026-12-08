@@ -73,6 +73,7 @@ from .models.filter_schema import (
     FilterFieldDefinition,
     FilterSchema,
 )
+from .models.managed_identity import ManagedIdentityConfig, ManagedIdentityError, ReceiverPolicy
 
 # Pagination models
 from .models.pagination import Meta, PaginatedListResponse
@@ -92,6 +93,7 @@ from .services.cache import CacheService
 from .services.encryption import EncryptionService
 from .services.logger import LoggerService
 from .services.logger_chain import LoggerChain
+from .services.managed_receiver import ManagedReceiver
 from .services.permission import PermissionService
 from .services.redis import RedisService
 from .services.role import RoleService
@@ -101,7 +103,7 @@ from .services.unified_logger import UnifiedLogger
 from .utils.audit_log_queue import AuditLogQueue
 from .utils.bootstrap import init_secrets
 from .utils.bootstrap_runtime import SecretsRuntime
-from .utils.config_loader import load_config
+from .utils.config_loader import load_config, load_managed_config
 from .utils.controller_url_resolver import is_browser, resolve_controller_url
 from .utils.data_masker import DataMasker
 from .utils.environment_token import get_environment_token
@@ -316,4 +318,12 @@ __all__ = [
     "fastapi_logger_context_middleware",
     "flask_logger_context_middleware",
     "register_logger_context_middleware",
+]
+
+__all__ += [
+    "ManagedIdentityConfig",
+    "ManagedIdentityError",
+    "ReceiverPolicy",
+    "load_managed_config",
+    "ManagedReceiver",
 ]

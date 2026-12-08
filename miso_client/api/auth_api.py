@@ -80,7 +80,10 @@ class AuthApi:
         if state:
             params["state"] = state
 
-        response = await self.http_client.get(self.LOGIN_ENDPOINT, params=params)
+        kwargs: dict[str, Any] = {}
+        if self.http_client.config.managed_identity is not None:
+            kwargs["principal"] = "anonymous"
+        response = await self.http_client.get(self.LOGIN_ENDPOINT, params=params, **kwargs)
         return LoginResponse(**response)
 
     async def validate_token(

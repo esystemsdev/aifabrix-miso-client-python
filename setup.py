@@ -46,6 +46,7 @@ setup(
         "python-dotenv>=1.0.0",
     ],
     extras_require={
+        "azure": ["azure-identity>=1.15.0", "azure-keyvault-keys>=4.9.0", "aiohttp>=3.9.0"],
         "dev": [
             "pytest>=7.4.3",
             "pytest-asyncio>=0.21.1",

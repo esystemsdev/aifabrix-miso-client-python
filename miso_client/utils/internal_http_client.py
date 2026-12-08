@@ -21,6 +21,8 @@ from .controller_url_resolver import resolve_controller_url
 from .http_error_handler import detect_auth_method_from_headers, parse_error_response
 from .http_error_sanitizer import safe_error_body, safe_error_text
 from .internal_http_auth_strategy import AuthStrategyRequestsMixin
+from .managed_request import ManagedRequestAuth
+from .managed_token_manager import ManagedTokenManager
 from .request_target import RequestTarget, build_external_client
 
 
@@ -63,6 +65,18 @@ class InternalHttpClient(AuthStrategyRequestsMixin):
         self._external: Optional[httpx.AsyncClient] = None
         self._target = RequestTarget(config)
         self.token_manager = ClientTokenManager(config)
+        self.managed_tokens = (
+            ManagedTokenManager(config.managed_identity, config.client_id)
+            if config.managed_identity is not None
+            else None
+        )
+        self._managed_auth = (
+            ManagedRequestAuth(
+                config.managed_identity, resolve_controller_url(config), self.managed_tokens
+            )
+            if config.managed_identity is not None and self.managed_tokens is not None
+            else None
+        )
 
     async def _initialize_client(self) -> None:
         """Initialize HTTP client if not already initialized."""
@@ -74,7 +88,7 @@ class InternalHttpClient(AuthStrategyRequestsMixin):
             self.client = httpx.AsyncClient(
                 base_url=resolved_url,
                 timeout=30.0,
-                trust_env=self._managed_policy is None,
+                trust_env=self._managed_policy is None and self._managed_auth is None,
                 headers={
                     "Content-Type": "application/json",
                 },
@@ -97,6 +111,14 @@ class InternalHttpClient(AuthStrategyRequestsMixin):
         """
         await self._initialize_client()
         assert self.client is not None
+        if self._managed_auth is not None:
+            trusted = await self._managed_auth.prepare(url, kwargs)
+            if self.config.runtime_guard is not None:
+                self.config.runtime_guard()
+            if not trusted:
+                self._target.strip_sdk_credentials(kwargs)
+                return self._external_client(), False
+            return self.client, True
         if not self._target.is_controller(url):
             self._target.strip_sdk_credentials(kwargs)
             return self._external_client(), False
@@ -114,6 +136,8 @@ class InternalHttpClient(AuthStrategyRequestsMixin):
     async def close(self) -> None:
         """Close both transports."""
         await self.token_manager.close()
+        if self.managed_tokens is not None:
+            await self.managed_tokens.close()
         clients = [c for c in (self.client, self._external) if c is not None]
         self.client, self._external = None, None
         for client in clients:
@@ -151,7 +175,9 @@ class InternalHttpClient(AuthStrategyRequestsMixin):
         Managed errors expose only sanitized controller diagnostics; external
         provider explanations also mask sensitive fields and known credentials.
         """
-        managed = controller and self.config.application_token_provider is not None
+        managed = controller and (
+            self.config.application_token_provider is not None or self.managed_tokens is not None
+        )
         error_body = safe_error_body(
             error.response,
             (self.config.client_secret or "", self.config.encryption_key or ""),
@@ -182,7 +208,9 @@ class InternalHttpClient(AuthStrategyRequestsMixin):
         self, error: httpx.RequestError, controller: bool = True
     ) -> MisoClientError:
         """Omit raw bootstrap runtime request objects and messages from diagnostics."""
-        if controller and self.config.application_token_provider is not None:
+        if controller and (
+            self.config.application_token_provider is not None or self.managed_tokens is not None
+        ):
             return ConnectionError("Managed runtime request failed")
         return ConnectionError(f"Request failed: {str(error)}")
 
@@ -242,6 +270,13 @@ class InternalHttpClient(AuthStrategyRequestsMixin):
     ) -> httpx.Response:
         """Dispatch POST/PUT/PATCH request with one selected body style."""
         caller = cast(Callable[..., Awaitable[httpx.Response]], getattr(client, method))
+        if self._managed_auth is not None and client is self.client:
+
+            async def managed_caller(url: str, **options: Any) -> httpx.Response:
+                assert self._managed_auth is not None
+                return await self._managed_auth.request(client, method.upper(), url, **options)
+
+            caller = managed_caller
         if json_body is not None:
             return await caller(url, json=json_body, **kwargs)
         if content is not None:
@@ -254,6 +289,8 @@ class InternalHttpClient(AuthStrategyRequestsMixin):
 
     async def _handle_token_response(self, response: httpx.Response) -> None:
         """Separate application identity failures from ordinary user/RBAC errors."""
+        if self.managed_tokens is not None:
+            return  # A resource denial never changes the chosen principal.
         provider = self.config.application_token_provider
         if provider is not None:
             await handle_bootstrap_auth_response(response, provider)
@@ -312,8 +349,11 @@ class InternalHttpClient(AuthStrategyRequestsMixin):
         """Execute GET/DELETE request using shared error-handling flow."""
         client, controller = await self._prepare_request(url, kwargs)
         try:
-            caller = getattr(client, method)
-            response = await caller(url, **kwargs)
+            if self._managed_auth is not None and controller:
+                response = await self._managed_auth.request(client, method.upper(), url, **kwargs)
+            else:
+                caller = getattr(client, method)
+                response = await caller(url, **kwargs)
             if controller:
                 await self._handle_token_response(response)
             response.raise_for_status()
@@ -336,7 +376,10 @@ class InternalHttpClient(AuthStrategyRequestsMixin):
         """
         client, controller = await self._prepare_request(url, kwargs)
         try:
-            response = await client.get(url, **kwargs)
+            if self._managed_auth is not None and controller:
+                response = await self._managed_auth.request(client, "GET", url, **kwargs)
+            else:
+                response = await client.get(url, **kwargs)
             if controller:
                 await self._handle_token_response(response)
             response.raise_for_status()
@@ -380,4 +423,6 @@ class InternalHttpClient(AuthStrategyRequestsMixin):
             Client token string
 
         """
+        if self.managed_tokens is not None:
+            return await self.managed_tokens.get_token()
         return await self.token_manager.get_client_token()

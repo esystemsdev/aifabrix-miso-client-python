@@ -248,7 +248,11 @@ class AuthService:
 
     def _is_api_key_auth(self, token: str) -> bool:
         """Check if token matches configured API_KEY."""
-        return bool(self.config.api_key and token == self.config.api_key)
+        return bool(
+            self.config.managed_identity is None
+            and self.config.api_key
+            and token == self.config.api_key
+        )
 
     async def validate_token(
         self, token: str, auth_strategy: Optional[AuthStrategy] = None
@@ -310,6 +314,8 @@ class AuthService:
             Cached UserInfo if found, None otherwise
 
         """
+        if self.config.managed_identity is not None:
+            return None
         return await check_user_info_cache(self.cache, token)
 
     async def _cache_user_info(self, token: str, user_info: UserInfo) -> None:

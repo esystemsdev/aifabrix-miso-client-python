@@ -214,6 +214,9 @@ class PermissionService(ApplicationContextMixin):
         self, token: str, auth_strategy: Optional[AuthStrategy]
     ) -> List[str]:
         """Resolve permissions, using cache and API fallback."""
+        if self.config.managed_identity is not None:
+            environment, application = self._get_request_context()
+            return await self._fetch_permissions(token, environment, application, auth_strategy)
         user_id = extract_user_id(token)
         cache_key = self._build_cache_key(user_id)
         cached_permissions = await self._get_cached_permissions(cache_key)

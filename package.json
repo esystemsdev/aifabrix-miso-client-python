@@ -6,6 +6,11 @@
   },
   "packageManager": "pnpm@12.11.2",
   "scripts": {
+    "agent-skills:sync": "node scripts/pnpm/agent-skills-sync.mjs --codex-home",
+    "agent-skills:sync:repo": "node scripts/pnpm/agent-skills-sync.mjs",
+    "agent-skills:sync:codex": "node scripts/pnpm/agent-skills-sync.mjs --codex-home",
+    "agent-skills:check": "node scripts/pnpm/agent-skills-sync.mjs --check",
+    "agent-skills:test": "node --test scripts/pnpm/agent-skills-sync.test.mjs",
     "platform-baseline-check": "node scripts/platform-baseline-check.mjs --profile python-sdk"
   },
   "devDependencies": {

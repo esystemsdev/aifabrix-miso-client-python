@@ -1,5 +1,8 @@
 # AI Fabrix Miso Client SDK (Python)
 
+For the Miso 359 signing-key path, see [Managed identity and legacy compatibility](docs/managed-identity.md).
+Existing client ID/secret authentication remains supported until Miso retires it; SDK removal follows later.
+
 [![PyPI version](https://badge.fury.io/py/miso-client.svg)](https://badge.fury.io/py/miso-client)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://opensource.org/licenses/MIT)
 

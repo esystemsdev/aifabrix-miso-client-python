@@ -3,11 +3,13 @@
 Automatically loads environment variables with sensible defaults.
 """
 
+import logging
 import os
 from typing import Any, Dict, List, Literal, Optional, Tuple
 
 from ..errors import ConfigurationError
 from ..models.config import AuthMethod, AuthStrategy, MisoClientConfig, RedisConfig
+from ..models.managed_identity import ManagedIdentityConfig
 
 VALID_LOG_LEVELS = ("debug", "info", "warn", "error")
 VALID_AUTH_METHODS: List[AuthMethod] = ["bearer", "client-token", "client-credentials", "api-key"]
@@ -119,16 +121,18 @@ def _build_base_config(
     controller_private_url: Optional[str],
     controller_public_url: Optional[str],
     client_id: str,
-    client_secret: str,
+    client_secret: Optional[str],
     log_level: Literal["debug", "info", "warn", "error"],
     api_key: Optional[str],
     encryption_key: Optional[str],
     auth_strategy: Optional[AuthStrategy],
     client_token_uri: Optional[str],
     allowed_origins: Optional[List[str]],
+    managed_identity: Optional[ManagedIdentityConfig] = None,
 ) -> MisoClientConfig:
     """Build base MisoClientConfig without optional Redis section."""
     return MisoClientConfig(
+        managed_identity=managed_identity,
         controller_url=controller_url,
         client_id=client_id,
         client_secret=client_secret,
@@ -143,16 +147,20 @@ def _build_base_config(
     )
 
 
-def _read_core_config_values() -> Dict[str, Any]:
+def _read_core_config_values(managed: bool = False) -> Dict[str, Any]:
     """Read and normalize core config values from environment."""
     controller_url, controller_private_url, controller_public_url = _resolve_controller_urls()
     client_id = _get_required_env(
         "MISO_CLIENTID", "MISO_CLIENT_ID", "MISO_CLIENTID environment variable is required"
     )
-    client_secret = _get_required_env(
-        "MISO_CLIENTSECRET",
-        "MISO_CLIENT_SECRET",
-        "MISO_CLIENTSECRET environment variable is required",
+    client_secret = (
+        (os.environ.get("MISO_CLIENTSECRET") or os.environ.get("MISO_CLIENT_SECRET"))
+        if managed
+        else _get_required_env(
+            "MISO_CLIENTSECRET",
+            "MISO_CLIENT_SECRET",
+            "MISO_CLIENTSECRET environment variable is required",
+        )
     )
     api_key = os.environ.get("API_KEY") or os.environ.get("MISO_API_KEY")
     return {
@@ -170,10 +178,19 @@ def _read_core_config_values() -> Dict[str, Any]:
     }
 
 
-def load_config() -> MisoClientConfig:
+def load_config(*, managed_identity: Optional[ManagedIdentityConfig] = None) -> MisoClientConfig:
     """Load SDK configuration from environment variables."""
     _load_dotenv_if_available()
-    values = _read_core_config_values()
+    values = _read_core_config_values(managed_identity is not None)
+    if managed_identity is not None:
+        for name in (
+            "MISO_CLIENTSECRET",
+            "MISO_CLIENT_SECRET",
+            "MISO_AUTH_MODE",
+            "MISO_CLIENT_TOKEN_URI",
+        ):
+            if name in os.environ:
+                logging.getLogger(__name__).warning("Legacy setting retained: %s", name)
 
     config = _build_base_config(
         controller_url=values["controller_url"],
@@ -187,6 +204,7 @@ def load_config() -> MisoClientConfig:
         auth_strategy=values["auth_strategy"],
         client_token_uri=values["client_token_uri"],
         allowed_origins=values["allowed_origins"],
+        managed_identity=managed_identity,
     )
 
     redis_config = _build_redis_config()
@@ -194,3 +212,29 @@ def load_config() -> MisoClientConfig:
         config.redis = redis_config
 
     return config
+
+
+def load_managed_config(
+    application_key: str, *, receivers: Optional[Dict[str, str]] = None
+) -> MisoClientConfig:
+    """Explicitly select signing-key authentication using the existing Keycloak settings.
+
+    Args:
+        application_key: Application constant, supplied in code.
+        receivers: Trusted receiver application keys and API destinations.
+
+    Returns:
+        Configuration with managed authentication selected, never legacy fallback.
+    """
+    _load_dotenv_if_available()
+    managed = ManagedIdentityConfig(
+        application_key=application_key,
+        server_url=os.environ.get("KEYCLOAK_SERVER_URL", ""),
+        public_server_url=os.environ.get("KEYCLOAK_PUBLIC_SERVER_URL") or None,
+        realm=os.environ.get("KEYCLOAK_REALM", ""),
+        controller_audience=os.environ.get("KEYCLOAK_CLIENT_ID", ""),
+        key_id=os.environ.get("MISO_CLIENT_KEY_ID") or None,
+        azure_client_id=os.environ.get("AZURE_CLIENT_ID") or None,
+        receivers=receivers or {},
+    )
+    return load_config(managed_identity=managed)
