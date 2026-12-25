@@ -38,16 +38,21 @@ SAFE_ERROR_CODES = frozenset(
     }
 )
 # A managed identity code is a fixed snake_case name, never a message or a value.
-MANAGED_CODE_PATTERN = re.compile(r"^[a-z][a-z0-9_]{0,63}$")
+MANAGED_CODE_PATTERN = re.compile(r"[a-z][a-z0-9_]{0,63}")
 # Managed codes a later try can clear; every other managed code is a lasting failure.
 TRANSIENT_MANAGED_CODES = frozenset(
-    {"issuer_unavailable", "managed_acquisition_timeout", "token_key_unavailable"}
+    {
+        "issuer_unavailable",
+        "managed_acquisition_timeout",
+        "managed_transport_unavailable",
+        "token_key_unavailable",
+    }
 )
 
 
 # One transport try: an HTTP status or an exception class as `<root module>.<ClassName>`.
 TRY_OUTCOME_PATTERN = re.compile(
-    r"^(http-[1-5][0-9]{2}|[A-Za-z_][A-Za-z0-9_]*\.[A-Za-z_][A-Za-z0-9_]*)$"
+    r"(http-[1-5][0-9]{2}|[A-Za-z_][A-Za-z0-9_]*\.[A-Za-z_][A-Za-z0-9_]*)"
 )
 # A fetch is at most two exchanges (mint, snapshot) of three tries each; the budget running out
 # can name a seventh, so the last six are kept.
@@ -78,11 +83,11 @@ class BootstrapError(MisoClientError):
         self.try_outcomes: Tuple[str, ...] = tuple(
             entry
             for entry in try_outcomes
-            if isinstance(entry, str) and TRY_OUTCOME_PATTERN.match(entry)
+            if isinstance(entry, str) and TRY_OUTCOME_PATTERN.fullmatch(entry)
         )[-MAX_TRY_OUTCOMES:]
         self.managed_code: Optional[str] = (
             managed_code
-            if isinstance(managed_code, str) and MANAGED_CODE_PATTERN.match(managed_code)
+            if isinstance(managed_code, str) and MANAGED_CODE_PATTERN.fullmatch(managed_code)
             else None
         )
 

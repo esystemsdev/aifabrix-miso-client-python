@@ -28,7 +28,7 @@ def try_outcome_token(error: BaseException) -> str:
     """Name a failed try by its exception class only: `<root module>.<ClassName>`."""
     kind = type(error)
     token = f"{kind.__module__.split('.')[0]}.{kind.__name__}"
-    return token if TRY_OUTCOME_PATTERN.match(token) else _OTHER_TOKEN
+    return token if TRY_OUTCOME_PATTERN.fullmatch(token) else _OTHER_TOKEN
 
 
 def _tls_failure(error: BaseException) -> bool:
