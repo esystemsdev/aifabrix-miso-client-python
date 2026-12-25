@@ -16,11 +16,15 @@ class ManagedIdentityError(AuthenticationError):
         self.code = code
 
 
-def trusted_url(value: str) -> str:
-    """Validate a configured HTTPS destination without credentials or URL parameters."""
+def trusted_url(value: str, allow_http: bool = False) -> str:
+    """Validate a configured destination without credentials or URL parameters.
+
+    HTTPS is required unless `allow_http` is set, which only the internal Keycloak transport
+    uses behind SSL offload when a separate public HTTPS issuer is configured.
+    """
     parsed = urlsplit(value)
     if (
-        parsed.scheme != "https"
+        parsed.scheme not in (("http", "https") if allow_http else ("https",))
         or not parsed.hostname
         or parsed.username
         or parsed.password
@@ -37,10 +41,12 @@ class ManagedIdentityConfig(BaseModel):
 
     Args:
         application_key: Application constant supplied in code.
-        server_url: Trusted internal Keycloak base URL.
+        server_url: Trusted internal Keycloak base URL for the token grant and JWKS. It may be
+            http (SSL offload) only when public_server_url is set.
         realm: Keycloak realm name.
         controller_audience: Miso's KEYCLOAK_CLIENT_ID.
-        public_server_url: Public issuer base, if different from internal transport.
+        public_server_url: Public HTTPS issuer base, if different from internal transport. The
+            assertion audience and the token issuer check always use the issuer base.
         key_id: Versionless Azure Key Vault key identifier; absent selects Docker's fixed file.
         azure_client_id: Optional existing user-assigned managed identity client ID.
         receivers: Trusted receiver application keys mapped to their API base URLs.
@@ -59,9 +65,9 @@ class ManagedIdentityConfig(BaseModel):
     @model_validator(mode="after")
     def validate_destinations(self) -> "ManagedIdentityConfig":
         """Reject untrusted transport and versioned Azure configuration."""
-        trusted_url(self.server_url)
         if self.public_server_url:
             trusted_url(self.public_server_url)
+        trusted_url(self.server_url, self.internal_http_allowed)
         for key, url in self.receivers.items():
             if not key.strip():
                 raise ValueError("Receiver application key is required")
@@ -84,14 +90,21 @@ class ManagedIdentityConfig(BaseModel):
         return "/realms/" + quote(self.realm, safe="")
 
     @property
+    def internal_http_allowed(self) -> bool:
+        """Plain http is allowed for the internal transport only beside a public issuer."""
+        return bool(self.public_server_url)
+
+    @property
     def token_endpoint(self) -> str:
         """Configured Keycloak grant endpoint; never derived from token claims."""
-        return trusted_url(self.server_url) + self.realm_path + "/protocol/openid-connect/token"
+        base = trusted_url(self.server_url, self.internal_http_allowed)
+        return base + self.realm_path + "/protocol/openid-connect/token"
 
     @property
     def jwks_endpoint(self) -> str:
         """Configured Keycloak verification-key endpoint."""
-        return trusted_url(self.server_url) + self.realm_path + "/protocol/openid-connect/certs"
+        base = trusted_url(self.server_url, self.internal_http_allowed)
+        return base + self.realm_path + "/protocol/openid-connect/certs"
 
 
 class PolicyApplication(BaseModel):

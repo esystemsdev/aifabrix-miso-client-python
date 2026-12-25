@@ -11,7 +11,12 @@ import pytest
 from miso_client import ManagedIdentityConfig, ManagedIdentityError, load_managed_config
 from miso_client.utils.managed_token_manager import ManagedTokenManager
 
-from .test_managed_signed_jwt import config, issuer, key_file  # noqa: F401 (fixtures)
+from . import test_managed_signed_jwt as shared
+
+# Reuse the shared managed identity fixtures; managed_config below overrides the URLs.
+config = shared.config
+issuer = shared.issuer
+key_file = shared.key_file
 
 INTERNAL = "http://keycloak.internal:8080"
 PUBLIC = "https://auth.example.test"
