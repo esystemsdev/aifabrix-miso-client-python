@@ -10,7 +10,7 @@ import httpx
 
 from ..models.bootstrap import BootstrapError
 from ..models.config import MisoClientConfig
-from ..models.managed_identity import ManagedIdentityOptions
+from ..models.managed_identity import ManagedIdentityError, ManagedIdentityOptions
 from .bootstrap_credentials import validate_settings
 from .bootstrap_runtime import SecretsRuntime
 from .bootstrap_transport import BrokerTransport
@@ -106,7 +106,9 @@ async def _initialize_runtime(
         await runtime.close()
         raise
     except BootstrapError as error:
-        failure = BootstrapError(error.code, error.status_code)
+        failure = BootstrapError(error.code, error.status_code, (), error.managed_code)
+    except ManagedIdentityError as error:
+        failure = BootstrapError.from_managed(error.code)
     except Exception:
         failure = BootstrapError("initialization-failed")
     await runtime.close()
