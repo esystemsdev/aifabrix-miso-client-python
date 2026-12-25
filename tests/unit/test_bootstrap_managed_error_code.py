@@ -11,6 +11,7 @@ import pytest
 from miso_client import BootstrapError, ManagedIdentityError
 from miso_client.utils import bootstrap as bootstrap_module
 from miso_client.utils.bootstrap_transport import BrokerTransport
+from miso_client.utils.bootstrap_runtime import SecretsRuntime
 
 ENDPOINT = "https://miso.test/api/v1/auth/bootstrap"
 
@@ -121,3 +122,84 @@ async def test_initialization_maps_a_raw_managed_error_without_losing_it(monkeyp
 
     assert raised.value.code == "managed-identity-failed"
     assert raised.value.managed_code == "token_invalid"
+
+
+# Review follow-ups: an unreachable issuer is transient, a lasting managed failure leaves the
+# runtime active, and only an exact fixed name is kept.
+
+
+async def test_an_unreachable_issuer_is_transient():
+    error = await fetch_failure("managed_transport_unavailable")
+
+    assert error.code == "temporarily-unavailable"
+    assert error.managed_code == "managed_transport_unavailable"
+
+
+async def test_a_bad_issuer_response_is_not_transient():
+    error = await fetch_failure("managed_response_invalid")
+
+    assert error.code == "managed-identity-failed"
+
+
+class FailingTransport:
+    """Bootstrap transport whose fetch fails with one fixed BootstrapError."""
+
+    def __init__(self, error: BootstrapError):
+        self.error = error
+        self.managed_tokens = None
+
+    async def fetch(self) -> bytes:
+        raise self.error
+
+    def invalidate(self) -> None:
+        self.invalidated = True
+
+
+async def refresh_with(error: BootstrapError):
+    runtime = SecretsRuntime()
+    runtime.attach_transport(FailingTransport(error))
+    reasons = []
+    runtime.on_invalidated(reasons.append)
+    with pytest.raises(BootstrapError):
+        await runtime.refresh()
+    return runtime, reasons
+
+
+async def test_a_lasting_managed_failure_leaves_the_runtime_active():
+    runtime, reasons = await refresh_with(
+        BootstrapError("managed-identity-failed", managed_code="managed_client_denied")
+    )
+
+    assert reasons == []
+    runtime.ensure_active()
+
+
+async def test_control_an_authorization_denial_invalidates_the_runtime():
+    runtime, reasons = await refresh_with(BootstrapError("authorization-denied"))
+
+    assert reasons == ["authorization-denied"]
+    with pytest.raises(BootstrapError):
+        runtime.ensure_active()
+
+
+def test_a_name_with_a_trailing_newline_is_not_kept():
+    error = BootstrapError("managed-identity-failed", managed_code="managed_client_denied\n")
+
+    assert error.managed_code is None
+
+
+def test_a_try_outcome_with_a_trailing_newline_is_not_kept():
+    error = BootstrapError("temporarily-unavailable", None, ["http-503\n", "http-502"])
+
+    assert error.try_outcomes == ("http-502",)
+
+
+def test_a_non_string_that_prints_as_a_name_is_not_kept():
+    class LooksLikeAName:
+        def __str__(self) -> str:
+            return "managed_client_denied"
+
+    assert (
+        BootstrapError("managed-identity-failed", managed_code=LooksLikeAName()).managed_code
+        is None
+    )
