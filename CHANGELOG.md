@@ -7,6 +7,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [5.4.1] - 2026-12-25
+
+### Fixed
+
+- Keep the managed identity cause on a bootstrap failure. A lasting managed identity
+  failure now reports `BootstrapError.code` `managed-identity-failed` with the
+  managed code in `BootstrapError.managed_code`, and leaves the runtime active. An
+  unreachable issuer, an acquisition timeout or an unavailable token key reports
+  `temporarily-unavailable`, and a closed client reports `closed`. Only exact,
+  well-formed code names are kept.
+- Reach Keycloak through an internal address behind SSL offload.
+  `KEYCLOAK_SERVER_URL` may use `http://` for the token grant and JWKS when
+  `KEYCLOAK_PUBLIC_SERVER_URL` is set to the public `https://` issuer. The
+  assertion audience and the token issuer check keep using the public issuer.
+  Without a public issuer, `KEYCLOAK_SERVER_URL` must stay HTTPS, as before.
+
 ## [5.4.0] - 2026-12-08
 
 ### Added
