@@ -6,12 +6,15 @@ like a passing outage, and the real code was lost. The failure now carries the m
 only the truly transient codes stay "temporarily-unavailable".
 """
 
+from typing import cast
+
 import pytest
 
 from miso_client import BootstrapError, ManagedIdentityError
 from miso_client.utils import bootstrap as bootstrap_module
-from miso_client.utils.bootstrap_transport import BrokerTransport
 from miso_client.utils.bootstrap_runtime import SecretsRuntime
+from miso_client.utils.bootstrap_transport import BrokerTransport
+from miso_client.utils.managed_token_manager import ManagedTokenManager
 
 ENDPOINT = "https://miso.test/api/v1/auth/bootstrap"
 
@@ -37,7 +40,9 @@ class FailingTokens:
 
 
 async def fetch_failure(code: str) -> BootstrapError:
-    broker = BrokerTransport(ENDPOINT, "client", "", None, FailingTokens(code))
+    broker = BrokerTransport(
+        ENDPOINT, "client", "", None, cast(ManagedTokenManager, FailingTokens(code))
+    )
     try:
         with pytest.raises(BootstrapError) as raised:
             await broker.fetch()
@@ -80,7 +85,9 @@ async def test_a_non_managed_failure_carries_no_managed_code():
         async def get_token(self) -> str:
             raise RuntimeError("boom")
 
-    broker = BrokerTransport(ENDPOINT, "client", "", None, BrokenTokens())
+    broker = BrokerTransport(
+        ENDPOINT, "client", "", None, cast(ManagedTokenManager, BrokenTokens())
+    )
     try:
         with pytest.raises(BootstrapError) as raised:
             await broker.fetch()
@@ -157,7 +164,7 @@ class FailingTransport:
 
 async def refresh_with(error: BootstrapError):
     runtime = SecretsRuntime()
-    runtime.attach_transport(FailingTransport(error))
+    runtime.attach_transport(cast(BrokerTransport, FailingTransport(error)))
     reasons = []
     runtime.on_invalidated(reasons.append)
     with pytest.raises(BootstrapError):

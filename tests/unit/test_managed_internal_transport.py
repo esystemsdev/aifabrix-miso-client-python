@@ -122,5 +122,6 @@ def test_the_environment_settings_select_internal_transport_and_public_issuer(mo
 
     managed = load_managed_config("dataplane").managed_identity
 
+    assert isinstance(managed, ManagedIdentityConfig)
     assert managed.token_endpoint.startswith(INTERNAL + "/")
     assert managed.issuer == PUBLIC + "/realms/miso"
