@@ -34,13 +34,25 @@ SAFE_ERROR_CODES = frozenset(
         "cleanup-failed",
         "untrusted-request-target",
         "operation-failed",
+        "managed-identity-failed",
+    }
+)
+# A managed identity code is a fixed snake_case name, never a message or a value.
+MANAGED_CODE_PATTERN = re.compile(r"[a-z][a-z0-9_]{0,63}")
+# Managed codes a later try can clear; every other managed code is a lasting failure.
+TRANSIENT_MANAGED_CODES = frozenset(
+    {
+        "issuer_unavailable",
+        "managed_acquisition_timeout",
+        "managed_transport_unavailable",
+        "token_key_unavailable",
     }
 )
 
 
 # One transport try: an HTTP status or an exception class as `<root module>.<ClassName>`.
 TRY_OUTCOME_PATTERN = re.compile(
-    r"^(http-[1-5][0-9]{2}|[A-Za-z_][A-Za-z0-9_]*\.[A-Za-z_][A-Za-z0-9_]*)$"
+    r"(http-[1-5][0-9]{2}|[A-Za-z_][A-Za-z0-9_]*\.[A-Za-z_][A-Za-z0-9_]*)"
 )
 # A fetch is at most two exchanges (mint, snapshot) of three tries each; the budget running out
 # can name a seventh, so the last six are kept.
@@ -53,6 +65,9 @@ class BootstrapError(MisoClientError):
     `try_outcomes` names each transport try of the failed fetch, in order: `http-<status>` or the
     exception class. Past six tries the last six are kept, so the final cause stays. Only entries
     matching the token pattern are kept, so it never holds a message, a URL or a value.
+
+    `managed_code` is the managed identity code behind the failure (for example
+    `managed_client_denied`), or None. Only a fixed snake_case name is kept.
     """
 
     def __init__(
@@ -60,6 +75,7 @@ class BootstrapError(MisoClientError):
         code: str,
         status_code: Optional[int] = None,
         try_outcomes: Iterable[object] = (),
+        managed_code: object = None,
     ):
         code = code if code in SAFE_ERROR_CODES else "operation-failed"
         super().__init__("Secret runtime operation failed: " + code, status_code=status_code)
@@ -67,8 +83,26 @@ class BootstrapError(MisoClientError):
         self.try_outcomes: Tuple[str, ...] = tuple(
             entry
             for entry in try_outcomes
-            if isinstance(entry, str) and TRY_OUTCOME_PATTERN.match(entry)
+            if isinstance(entry, str) and TRY_OUTCOME_PATTERN.fullmatch(entry)
         )[-MAX_TRY_OUTCOMES:]
+        self.managed_code: Optional[str] = (
+            managed_code
+            if isinstance(managed_code, str) and MANAGED_CODE_PATTERN.fullmatch(managed_code)
+            else None
+        )
+
+    @classmethod
+    def from_managed(
+        cls, managed_code: str, try_outcomes: Iterable[object] = ()
+    ) -> "BootstrapError":
+        """Keep a managed identity code; only transient codes stay temporarily-unavailable."""
+        if managed_code == "managed_client_closed":
+            code = "closed"
+        elif managed_code in TRANSIENT_MANAGED_CODES:
+            code = "temporarily-unavailable"
+        else:
+            code = "managed-identity-failed"
+        return cls(code, None, try_outcomes, managed_code)
 
 
 class ApplicationTokenProvider(ABC):

@@ -13,6 +13,7 @@ import httpx
 from pydantic import SecretStr
 
 from ..models.bootstrap import TRY_OUTCOME_PATTERN, BootstrapError
+from ..models.managed_identity import ManagedIdentityError
 from .bootstrap_credentials import parse_minted_token, validate_credentials, validate_http_client
 from .bootstrap_snapshot import MAX_BODY, SnapshotClock
 from .managed_token_manager import ManagedTokenManager
@@ -27,7 +28,7 @@ def try_outcome_token(error: BaseException) -> str:
     """Name a failed try by its exception class only: `<root module>.<ClassName>`."""
     kind = type(error)
     token = f"{kind.__module__.split('.')[0]}.{kind.__name__}"
-    return token if TRY_OUTCOME_PATTERN.match(token) else _OTHER_TOKEN
+    return token if TRY_OUTCOME_PATTERN.fullmatch(token) else _OTHER_TOKEN
 
 
 def _tls_failure(error: BaseException) -> bool:
@@ -117,13 +118,18 @@ class BrokerTransport:
         try:
             return await asyncio.wait_for(self._fetch(), timeout=FETCH_BUDGET_SECONDS)
         except BootstrapError as error:
-            failure = BootstrapError(error.code, error.status_code, self._outcomes)
+            failure = BootstrapError(
+                error.code, error.status_code, self._outcomes, error.managed_code
+            )
         except Exception as error:
             # The budget running out, or an error no try caught: named once, by class only.
             token = try_outcome_token(error)
             if not self._outcomes or self._outcomes[-1] != token:
                 self._outcomes.append(token)
-            failure = BootstrapError("temporarily-unavailable", None, self._outcomes)
+            if isinstance(error, ManagedIdentityError):
+                failure = BootstrapError.from_managed(error.code, self._outcomes)
+            else:
+                failure = BootstrapError("temporarily-unavailable", None, self._outcomes)
         raise failure
 
     async def _fetch(self) -> bytes:

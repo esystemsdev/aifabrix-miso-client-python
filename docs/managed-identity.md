@@ -36,8 +36,11 @@ Required settings are `MISO_CONTROLLER_URL`, `MISO_CLIENTID` (or `MISO_CLIENT_ID
 `KEYCLOAK_SERVER_URL`, `KEYCLOAK_REALM` and `KEYCLOAK_CLIENT_ID`. The primary MISO_CLIENTID wins
 over its alias. KEYCLOAK_CLIENT_ID is Miso's audience, not this caller's client ID.
 `KEYCLOAK_PUBLIC_SERVER_URL`, when set, supplies the public issuer base. Token/JWKS requests use
-the configured internal KEYCLOAK_SERVER_URL. Managed destinations require HTTPS and reject URL
-userinfo, query and fragment settings. No endpoint comes from a token's claims or `jku` header.
+the configured internal KEYCLOAK_SERVER_URL. The assertion audience and the token issuer check
+always use the public issuer base. Managed destinations require HTTPS and reject URL userinfo,
+query and fragment settings. One exception: behind SSL offload, KEYCLOAK_SERVER_URL may be plain
+`http://` when KEYCLOAK_PUBLIC_SERVER_URL is set to the public `https://` address; without it,
+KEYCLOAK_SERVER_URL is the issuer and must stay HTTPS. No endpoint comes from a token's claims or `jku` header.
 
 Legacy secret settings may remain during transition. The managed loader logs their names only;
 server calls ignore them. Retained secrets are usable only through the separate legacy browser
