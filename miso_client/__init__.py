@@ -172,7 +172,7 @@ from .utils.user_token_refresh import (
     normalize_expires_at,
 )
 
-__version__ = "5.4.2"
+__version__ = "5.4.3"
 __author__ = "AI Fabrix Team"
 __license__ = "MIT"
 
