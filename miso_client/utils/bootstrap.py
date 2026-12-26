@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import os
-from typing import Optional
+from typing import FrozenSet, Iterable, Optional
 
 import httpx
 
@@ -13,6 +13,7 @@ from ..models.config import MisoClientConfig
 from ..models.managed_identity import ManagedIdentityError, ManagedIdentityOptions
 from .bootstrap_credentials import validate_settings
 from .bootstrap_runtime import SecretsRuntime
+from .bootstrap_snapshot import ALLOWED_PRIVATE_BINDINGS
 from .bootstrap_transport import BrokerTransport
 from .config_loader import load_config
 from .managed_token_manager import ManagedTokenManager
@@ -57,6 +58,7 @@ async def init_secrets(
     managed_identity: bool = False,
     managed_identity_options: Optional[ManagedIdentityOptions] = None,
     config: Optional[MisoClientConfig] = None,
+    allowed_private_bindings: Optional[Iterable[str]] = None,
 ) -> SecretsRuntime:
     """Initialize local secrets or an explicitly enabled client-credential runtime.
 
@@ -65,6 +67,11 @@ async def init_secrets(
         managed_identity: Acquire a certificate-bound Keycloak token for controller requests.
         managed_identity_options: TLS options for the explicit certificate mode from SDK 5.3.
         config: Explicit signed-JWT configuration for the Miso 359 path.
+        allowed_private_bindings: Private credentials this application opts in to receiving in
+            its managed snapshot. Only names in ALLOWED_PRIVATE_BINDINGS (today
+            CERTIFICATE_PRIVATE_KEY, which Miso delivers to the Dataplane only) are accepted; any
+            other name raises invalid-bootstrap-settings. Default: none, so every private key is
+            refused.
 
     Returns:
         An initialized client and secret accessors with awaitable close.
@@ -72,27 +79,41 @@ async def init_secrets(
     Raises:
         BootstrapError: Configuration, authentication or initialization failed.
     """
+    allowed = _allowed_bindings(allowed_private_bindings)
     if config is not None:
         if managed_identity or managed_identity_options is not None:
             raise BootstrapError("invalid-auth-mode")
-        return await _initialize_managed(config, http_client)
+        return await _initialize_managed(config, http_client, allowed)
     if managed_identity:
         if http_client is not None:
             raise BootstrapError("invalid-bootstrap-http-client")
-        return await _initialize_runtime("managed-identity", None, managed_identity_options)
+        return await _initialize_runtime(
+            "managed-identity", None, managed_identity_options, allowed
+        )
     mode = os.environ.get("MISO_AUTH_MODE", "local")
     if mode not in ("local", "client-credentials"):
         raise BootstrapError("invalid-auth-mode")
-    return await _initialize_runtime(mode, http_client)
+    return await _initialize_runtime(mode, http_client, None, allowed)
+
+
+def _allowed_bindings(names: Optional[Iterable[str]]) -> FrozenSet[str]:
+    """Accept only the SDK's fixed bindings; anything else is a configuration error."""
+    if names is None:
+        return frozenset()
+    allowed = frozenset(names)
+    if not allowed <= ALLOWED_PRIVATE_BINDINGS:
+        raise BootstrapError("invalid-bootstrap-settings")
+    return allowed
 
 
 async def _initialize_runtime(
     mode: str,
     http_client: Optional[httpx.AsyncClient],
     managed_options: Optional[ManagedIdentityOptions] = None,
+    allowed_private_bindings: FrozenSet[str] = frozenset(),
 ) -> SecretsRuntime:
     """Clean up partially initialized runtimes without retaining raw errors."""
-    runtime = SecretsRuntime()
+    runtime = SecretsRuntime(allowed_private_bindings=allowed_private_bindings)
     failure: Optional[BootstrapError] = None
     try:
         if mode == "local":
@@ -132,13 +153,15 @@ async def _initialize_managed_identity(
 
 
 async def _initialize_managed(
-    config: MisoClientConfig, http_client: Optional[httpx.AsyncClient]
+    config: MisoClientConfig,
+    http_client: Optional[httpx.AsyncClient],
+    allowed_private_bindings: FrozenSet[str] = frozenset(),
 ) -> SecretsRuntime:
     """Acquire managed configuration without installing a proprietary token provider."""
     signing = config.signing_identity
     if signing is None:
         raise BootstrapError("invalid-auth-mode")
-    runtime = SecretsRuntime()
+    runtime = SecretsRuntime(allowed_private_bindings=allowed_private_bindings)
     tokens = ManagedTokenManager(signing, config.client_id)
     try:
         endpoint = validate_settings(config.controller_url)

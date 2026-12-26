@@ -5,13 +5,21 @@ from __future__ import annotations
 import json
 import re
 from datetime import datetime
-from typing import Dict, List, Optional, Tuple, cast
+from typing import Dict, FrozenSet, List, Optional, Tuple, cast
 
 from pydantic import BaseModel, ConfigDict, Field, SecretStr, StrictInt, ValidationError
 
 from ..models.bootstrap import BootstrapContext, BootstrapError
 
 MAX_BODY = 1024 * 1024
+# The only private credentials an application may opt in to receiving in its managed snapshot. Miso
+# delivers each one to one application only, through a fixed key vault binding.
+ALLOWED_PRIVATE_BINDINGS: FrozenSet[str] = frozenset({"CERTIFICATE_PRIVATE_KEY"})
+# Any PEM private key header: plain, RSA, EC, ENCRYPTED, OPENSSH and the like.
+_PEM_PRIVATE_KEY = re.compile(r"-----BEGIN (?:[A-Z0-9]+ )*PRIVATE KEY-----")
+_MANAGED_REFERENCE = (
+    r"(?:^|[/\\])managed-identity-[a-z0-9-]+-[a-f0-9]{64}(?:\.pem|keyvault)?(?:$|[/?#])"
+)
 RESERVED_KEYS = {
     "MISO_AUTH_MODE",
     "MISO_AUTH_STRATEGY",
@@ -138,8 +146,21 @@ class SnapshotClock:
         return max(wall, self.wall + max(0, monotonic - self.monotonic))
 
 
-def parse_managed_snapshot(body: bytes, now: float) -> ConfigurationSnapshot:
-    """Parse the strict six-field managed variant, refusing legacy token fields."""
+def parse_managed_snapshot(
+    body: bytes, now: float, allowed_private_bindings: FrozenSet[str] = frozenset()
+) -> ConfigurationSnapshot:
+    """Parse the strict six-field managed variant, refusing legacy token fields.
+
+    Args:
+        body: Decoded, size-bounded HTTP response bytes.
+        now: Wall-clock receipt time in seconds.
+        allowed_private_bindings: Names the application opted in to receiving as private
+            credentials. Only names in ALLOWED_PRIVATE_BINDINGS count; any other is ignored.
+
+    Returns:
+        Validated confidential snapshot.
+    """
+    allowed = allowed_private_bindings & ALLOWED_PRIVATE_BINDINGS
     try:
         if len(body) > MAX_BODY:
             raise ValueError("oversize")
@@ -160,7 +181,7 @@ def parse_managed_snapshot(body: bytes, now: float) -> ConfigurationSnapshot:
             "KEYCLOAK_CLIENT_ID",
         }
         if any(
-            name in protected or _private_auth_value(name, value.get_secret_value())
+            name in protected or _refused_value(name, value.get_secret_value(), allowed)
             for name, value in result.configuration.items()
         ):
             raise ValueError("authentication settings")
@@ -168,6 +189,13 @@ def parse_managed_snapshot(body: bytes, now: float) -> ConfigurationSnapshot:
     except (ValueError, TypeError, RecursionError):
         pass
     raise BootstrapError("protocol-error")
+
+
+def _refused_value(name: str, value: str, allowed: FrozenSet[str]) -> bool:
+    """An opted-in binding skips the name and PEM checks, never the managed-reference one."""
+    if name in allowed:
+        return bool(re.search(_MANAGED_REFERENCE, value.strip(), re.IGNORECASE))
+    return _private_auth_value(name, value)
 
 
 def _private_auth_value(name: str, value: str) -> bool:
@@ -186,16 +214,17 @@ def _private_auth_value(name: str, value: str) -> bool:
         "misoclienttoken",
         "jwtsecret",
     )
-    reference = r"(?:^|[/\\])managed-identity-[a-z0-9-]+-[a-f0-9]{64}(?:\.pem|keyvault)?(?:$|[/?#])"
+    reference = _MANAGED_REFERENCE
     return (
         any(alias.endswith(suffixes) for alias in aliases)
         or bool(re.search(reference, name.strip(), re.IGNORECASE))
         or bool(re.search(reference, value.strip(), re.IGNORECASE))
-        or "-----BEGIN PRIVATE KEY-----" in value
-        or "-----BEGIN EC PRIVATE KEY-----" in value
+        or bool(_PEM_PRIVATE_KEY.search(value))
     )
 
 
-def parse_configuration_snapshot(body: bytes, now: float) -> ConfigurationSnapshot:
+def parse_configuration_snapshot(
+    body: bytes, now: float, allowed_private_bindings: FrozenSet[str] = frozenset()
+) -> ConfigurationSnapshot:
     """Parse the token-free Miso bootstrap response."""
-    return parse_managed_snapshot(body, now)
+    return parse_managed_snapshot(body, now, allowed_private_bindings)

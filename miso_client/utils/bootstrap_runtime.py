@@ -6,7 +6,7 @@ import asyncio
 import logging
 import random
 import time
-from typing import TYPE_CHECKING, Awaitable, Callable, Dict, List, Optional
+from typing import TYPE_CHECKING, Awaitable, Callable, Dict, FrozenSet, List, Optional
 
 from ..models.bootstrap import (
     ApplicationTokenProvider,
@@ -57,7 +57,12 @@ class SecretAccessor:
 class SecretsRuntime(ApplicationTokenProvider):
     """Owns client, private secret state, refresh and cleanup for one init call."""
 
-    def __init__(self, values: Optional[Dict[str, str]] = None):
+    def __init__(
+        self,
+        values: Optional[Dict[str, str]] = None,
+        allowed_private_bindings: FrozenSet[str] = frozenset(),
+    ):
+        self._allowed_private_bindings = allowed_private_bindings
         self._client: Optional["MisoClient"] = None
         self._context: Optional[BootstrapContext] = None
         self._values = dict(values or {})
@@ -277,7 +282,7 @@ class SecretsRuntime(ApplicationTokenProvider):
         if self._transport is not None:
             body = await self._transport.fetch()
             if self._transport.managed_tokens is not None:
-                return parse_managed_snapshot(body, time.time())
+                return parse_managed_snapshot(body, time.time(), self._allowed_private_bindings)
             return parse_snapshot(body, time.time())
         if self._client is not None and self._client.config.managed_identity is True:
             internal = self._client.http_client.get_internal_client()
@@ -285,7 +290,7 @@ class SecretsRuntime(ApplicationTokenProvider):
                 body = await asyncio.wait_for(internal.fetch_managed_configuration(), timeout=30)
             except asyncio.TimeoutError:
                 raise BootstrapError("temporarily-unavailable") from None
-            return parse_configuration_snapshot(body, time.time())
+            return parse_configuration_snapshot(body, time.time(), self._allowed_private_bindings)
         raise BootstrapError("not-initialized")
 
     def start_refresh(self) -> None:
