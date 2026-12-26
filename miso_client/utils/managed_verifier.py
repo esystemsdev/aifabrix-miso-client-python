@@ -2,12 +2,34 @@
 
 import asyncio
 import time
-from typing import Any, Dict, Optional, cast
+from typing import Any, Dict, Optional, Tuple, Type, cast
 
 import jwt
 
 from ..models.managed_identity import ManagedIdentityConfig, ManagedIdentityError
 from .managed_http import ManagedHttp
+
+# PyJWT 2.10+ rejects a non-string sub itself; older releases leave it to the local check, which
+# reports the same code.
+_INVALID_SUBJECT: Optional[Type[Exception]] = getattr(jwt.exceptions, "InvalidSubjectError", None)
+
+# One fixed code per failed check (family ``token_invalid``); never a claim value or token text.
+# Order matters: the first matching class wins.
+_DECODE_FAILURE_CODES: Tuple[Tuple[Type[Exception], str], ...] = (
+    (jwt.InvalidSignatureError, "token_signature_invalid"),
+    (jwt.ExpiredSignatureError, "token_expired"),
+    (jwt.ImmatureSignatureError, "token_not_yet_valid"),
+    (jwt.InvalidIssuerError, "token_issuer_mismatch"),
+    (jwt.InvalidAudienceError, "token_audience_mismatch"),
+    (jwt.MissingRequiredClaimError, "token_claims_missing"),
+) + (((_INVALID_SUBJECT, "token_claims_invalid"),) if _INVALID_SUBJECT is not None else ())
+
+
+def _decode_failure_code(error: Exception) -> str:
+    for kind, code in _DECODE_FAILURE_CODES:
+        if isinstance(error, kind):
+            return code
+    return "token_invalid"
 
 
 class ManagedTokenVerifier:
@@ -35,7 +57,7 @@ class ManagedTokenVerifier:
             self._keys = self._parse_keys(body)
             self._loaded_at = now
             if kid not in self._keys:
-                raise ManagedIdentityError("token_invalid")
+                raise ManagedIdentityError("token_key_unknown")
             return self._keys[kid]
 
     @staticmethod
@@ -78,20 +100,21 @@ class ManagedTokenVerifier:
                 audience=audience,
                 options={"require": ["exp", "sub", "azp", "typ", "iss", "aud"]},
             )
+        except Exception as error:
+            code = _decode_failure_code(error)
+        else:
             if (
-                claims["typ"] != "Bearer"
-                or not isinstance(claims["sub"], str)
-                or not claims["sub"]
-                or not isinstance(claims["azp"], str)
-                or not claims["azp"]
-                or type(claims["exp"]) is not int
-                or (client_id is not None and claims["azp"] != client_id)
+                claims["typ"] == "Bearer"
+                and isinstance(claims["sub"], str)
+                and claims["sub"]
+                and isinstance(claims["azp"], str)
+                and claims["azp"]
+                and type(claims["exp"]) is int
+                and (client_id is None or claims["azp"] == client_id)
             ):
-                raise ValueError("Invalid claims")
-            return claims
-        except Exception:
-            pass
-        raise ManagedIdentityError("token_invalid")
+                return claims
+            code = "token_claims_invalid"
+        raise ManagedIdentityError(code)
 
     @staticmethod
     def _header_kid(token: str) -> str:
@@ -109,4 +132,4 @@ class ManagedTokenVerifier:
                 return kid
         except Exception:
             pass
-        raise ManagedIdentityError("token_invalid")
+        raise ManagedIdentityError("token_header_invalid")
