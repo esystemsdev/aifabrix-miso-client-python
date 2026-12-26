@@ -83,7 +83,12 @@ class InternalHttpClient(AuthStrategyRequestsMixin):
         signing = config.signing_identity
         self.managed_tokens = ManagedTokenManager(signing, config.client_id) if signing else None
         self._managed_auth = (
-            ManagedRequestAuth(signing, resolve_controller_url(config), self.managed_tokens)
+            ManagedRequestAuth(
+                signing,
+                resolve_controller_url(config),
+                self.managed_tokens,
+                public_controller=config.controllerPublicUrl,
+            )
             if signing is not None and self.managed_tokens is not None
             else None
         )

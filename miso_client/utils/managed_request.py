@@ -11,14 +11,39 @@ from .request_target import origin_of
 CREDENTIAL_HEADERS = {"authorization", "x-client-token", "x-client-id", "x-client-secret", "cookie"}
 
 
+def _is_trusted_https(value: Optional[str]) -> bool:
+    if not value:
+        return False
+    try:
+        trusted_url(value)
+    except ValueError:
+        return False
+    return True
+
+
 class ManagedRequestAuth:
     """Keep credentials request-local and pin explicit cross-application destinations."""
 
     def __init__(
-        self, config: ManagedIdentityConfig, controller: str, tokens: ManagedTokenManager
+        self,
+        config: ManagedIdentityConfig,
+        controller: str,
+        tokens: ManagedTokenManager,
+        *,
+        public_controller: Optional[str] = None,
     ) -> None:
+        """Pin the controller transport.
+
+        Args:
+            config: Managed identity configuration.
+            controller: Controller transport URL. HTTPS is required unless public_controller is a
+                trusted HTTPS URL, which allows an internal http transport behind SSL offload, as
+                for the internal Keycloak transport.
+            tokens: Managed token manager.
+            public_controller: Public controller URL, if configured.
+        """
         self.config = config.model_copy(deep=True)
-        self.controller = trusted_url(controller)
+        self.controller = trusted_url(controller, _is_trusted_https(public_controller))
         self._base_url = httpx.URL(self.controller + "/")
         self.tokens = tokens
 

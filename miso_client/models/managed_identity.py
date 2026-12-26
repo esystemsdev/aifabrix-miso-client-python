@@ -19,8 +19,9 @@ class ManagedIdentityError(AuthenticationError):
 def trusted_url(value: str, allow_http: bool = False) -> str:
     """Validate a configured destination without credentials or URL parameters.
 
-    HTTPS is required unless `allow_http` is set, which only the internal Keycloak transport
-    uses behind SSL offload when a separate public HTTPS issuer is configured.
+    HTTPS is required unless `allow_http` is set. Only the internal transports use it, behind SSL
+    offload: Keycloak when a public HTTPS issuer is configured, and the controller when a public
+    HTTPS controller URL is configured.
     """
     parsed = urlsplit(value)
     if (
