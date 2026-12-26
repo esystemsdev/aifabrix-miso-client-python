@@ -67,7 +67,7 @@ async def test_a_token_naming_the_internal_issuer_is_still_refused(config, issue
     finally:
         await manager.close()
 
-    assert raised.value.code == "token_invalid"
+    assert raised.value.code == "token_issuer_mismatch"
 
 
 def test_http_is_refused_for_the_public_issuer():
