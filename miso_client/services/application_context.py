@@ -10,6 +10,8 @@ from typing import Dict, Optional
 from ..utils.internal_http_client import InternalHttpClient
 from ..utils.token_utils import extract_client_token_info
 
+MANAGED_CLIENT_SUFFIX = "-key"
+
 
 class ApplicationContext:
     """Application context data structure."""
@@ -72,6 +74,9 @@ class ApplicationContextService:
     def _parse_client_id_format(self, client_id: str) -> Dict[str, Optional[str]]:
         """Parse clientId format: `miso-controller-{environment}-{application}`.
 
+        A managed signing identity's client id is `miso-controller-{environment}-{application}-key`;
+        its application is the part before the `-key` suffix.
+
         Args:
             client_id: Client ID string
 
@@ -93,6 +98,15 @@ class ApplicationContextService:
 
         # Extract application (remaining parts joined with -)
         application = "-".join(parts[3:]) if len(parts) > 3 else None
+
+        # Miso names a managed signing client `<legacy client id>-key` and refuses application
+        # keys that end in "-key", so a managed identity's application is the part before it.
+        if (
+            application
+            and application.endswith(MANAGED_CLIENT_SUFFIX)
+            and getattr(self.config, "signing_identity", None) is not None
+        ):
+            application = application[: -len(MANAGED_CLIENT_SUFFIX)]
 
         return {
             "application": application,
