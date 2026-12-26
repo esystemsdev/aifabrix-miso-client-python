@@ -204,3 +204,37 @@ def test_pgp_and_any_case_private_keys_are_refused_by_default(header):
 def test_the_opt_in_still_refuses_pgp_and_any_case_keys_under_another_name(header):
     with pytest.raises(BootstrapError):
         parse({NAME: PEM, "APP_SETTING": header + "\nsecret"}, {NAME})
+
+
+@pytest.mark.parametrize(
+    "names",
+    [
+        [NAME, "OTHER_PRIVATE_KEY"],
+        ["OTHER_PRIVATE_KEY", NAME],
+        [NAME.lower()],
+        [NAME, NAME.lower()],
+    ],
+)
+async def test_init_refuses_any_name_that_is_not_exactly_in_the_sdk_constant(names):
+    with pytest.raises(BootstrapError) as error:
+        await bootstrap.init_secrets(allowed_private_bindings=names)
+    assert error.value.code == "invalid-bootstrap-settings"
+
+
+@pytest.mark.parametrize("name", [NAME.lower(), "Certificate_Private_Key"])
+def test_the_opt_in_name_matches_exactly_not_case_insensitively(name):
+    with pytest.raises(BootstrapError):
+        parse({name: PEM}, {NAME})
+
+
+@pytest.mark.parametrize(
+    "value",
+    [
+        REFERENCE.upper(),
+        "  " + REFERENCE + "  ",
+        "\t" + REFERENCE.upper() + " \t ",
+    ],
+)
+def test_the_opt_in_refuses_a_padded_or_any_case_managed_identity_reference(value):
+    with pytest.raises(BootstrapError):
+        parse({NAME: value}, {NAME})
