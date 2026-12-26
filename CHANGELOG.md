@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- `init_secrets(allowed_private_bindings=[...])` lets an application opt in to receiving
+  `CERTIFICATE_PRIVATE_KEY` in its managed snapshot; any other name is refused with
+  `invalid-bootstrap-settings`, and without the opt-in every private key is still refused.
+
 ## [5.4.1] - 2026-12-25
 
 ### Fixed
