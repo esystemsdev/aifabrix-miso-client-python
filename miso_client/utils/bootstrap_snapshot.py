@@ -15,8 +15,11 @@ MAX_BODY = 1024 * 1024
 # The only private credentials an application may opt in to receiving in its managed snapshot. Miso
 # delivers each one to one application only, through a fixed key vault binding.
 ALLOWED_PRIVATE_BINDINGS: FrozenSet[str] = frozenset({"CERTIFICATE_PRIVATE_KEY"})
-# Any PEM private key header: plain, RSA, EC, ENCRYPTED, OPENSSH and the like.
-_PEM_PRIVATE_KEY = re.compile(r"-----BEGIN (?:[A-Z0-9]+ )*PRIVATE KEY-----")
+# Any private key armor header, in any case: plain, RSA, EC, ENCRYPTED, OPENSSH and the like,
+# and a PGP PRIVATE KEY BLOCK.
+_PEM_PRIVATE_KEY = re.compile(
+    r"-----BEGIN (?:[A-Z0-9]+ )*PRIVATE KEY(?: BLOCK)?-----", re.IGNORECASE
+)
 _MANAGED_REFERENCE = (
     r"(?:^|[/\\])managed-identity-[a-z0-9-]+-[a-f0-9]{64}(?:\.pem|keyvault)?(?:$|[/?#])"
 )
