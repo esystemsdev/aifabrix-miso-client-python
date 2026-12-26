@@ -355,3 +355,93 @@ def test_build_context_with_overwrites_exception_handling(mock_internal_http_cli
     assert context.application == "overwrite-app"
     assert context.environment == "overwrite-env"
     assert context.application_id is None
+
+
+# Miso names an application's managed signing client `<legacy client id>-key`, and refuses an
+# application key that ends in "-key" (that suffix names a key client). A managed signing identity
+# therefore maps its client id back to the base application.
+def _managed_service(client_id: str) -> ApplicationContextService:
+    from miso_client import ManagedIdentityConfig
+
+    config = MisoClientConfig(
+        controller_url="https://controller.example.com",
+        client_id=client_id,
+        managed_identity=ManagedIdentityConfig(
+            application_key="dataplane",
+            server_url="https://keycloak.example.com",
+            realm="miso",
+            controller_audience="miso-controller",
+        ),
+    )
+    internal = Mock(spec=InternalHttpClient)
+    internal.config = config
+    internal.token_manager = Mock()
+    internal.token_manager.client_token = None
+    return ApplicationContextService(internal)
+
+
+def _sync_context(service: ApplicationContextService) -> ApplicationContext:
+    with patch(
+        "miso_client.services.application_context.extract_client_token_info",
+        return_value={"application": None, "environment": None, "applicationId": None},
+    ):
+        return service.get_application_context_sync()
+
+
+@pytest.mark.parametrize(
+    "client_id, application",
+    [
+        ("miso-controller-dev-dataplane-key", "dataplane"),
+        ("miso-controller-dev-test-app-v2-key", "test-app-v2"),
+        ("miso-controller-dev-my-key-store-key", "my-key-store"),
+        ("miso-controller-dev-dataplane", "dataplane"),
+    ],
+)
+def test_a_managed_signing_client_id_maps_to_its_base_application(client_id, application):
+    context = _sync_context(_managed_service(client_id))
+
+    assert context.application == application
+    assert context.environment == "dev"
+
+
+def _context_for(config: MisoClientConfig) -> ApplicationContext:
+    internal = Mock(spec=InternalHttpClient)
+    internal.config = config
+    internal.token_manager = Mock()
+    internal.token_manager.client_token = None
+    return _sync_context(ApplicationContextService(internal))
+
+
+def test_a_legacy_client_id_keeps_its_application_unchanged():
+    context = _context_for(
+        MisoClientConfig(
+            controller_url="https://controller.example.com",
+            client_id="miso-controller-dev-dataplane-key",
+            client_secret="secret",
+        )
+    )
+
+    assert context.application == "dataplane-key"
+    assert context.environment == "dev"
+
+
+def test_managed_oauth_without_a_signing_identity_keeps_its_application_unchanged():
+    from miso_client.models.managed_identity import ManagedIdentityOptions
+
+    config = MisoClientConfig(
+        controller_url="https://controller.example.com",
+        client_id="miso-controller-dev-dataplane-key",
+        managed_identity=True,
+        managed_identity_options=ManagedIdentityOptions(
+            issuer_url="https://issuer.example.com",
+            audience="miso-controller",
+            certificate_path="/run/identity/tls.crt",
+            private_key_path="/run/identity/tls.key",
+        ),
+    )
+    assert config.signing_identity is None
+
+    context = _context_for(config)
+
+    assert context.application == "dataplane-key"
+    assert context.environment == "dev"
