@@ -163,3 +163,44 @@ async def test_the_managed_identity_runtime_parses_with_its_opt_in():
     plain._client = client  # type: ignore[assignment]
     with pytest.raises(BootstrapError):
         await plain._fetch_snapshot()
+
+
+async def test_init_hands_the_opt_in_to_the_managed_identity_runtime(monkeypatch):
+    seen = {}
+
+    class Stop(Exception):
+        pass
+
+    def runtime(**kwargs):
+        seen.update(kwargs)
+        raise Stop()
+
+    monkeypatch.setattr(bootstrap, "SecretsRuntime", runtime)
+    with pytest.raises(Stop):
+        await bootstrap.init_secrets(managed_identity=True, allowed_private_bindings=[NAME])
+    assert seen.get("allowed_private_bindings") == frozenset({NAME})
+
+
+def test_the_opt_in_refuses_an_uppercase_managed_identity_reference_under_that_name():
+    with pytest.raises(BootstrapError):
+        parse({NAME: REFERENCE.upper()}, {NAME})
+
+
+OTHER_PEM_HEADERS = [
+    "-----BEGIN PGP PRIVATE KEY BLOCK-----",
+    "-----begin private key-----",
+    "-----Begin Rsa Private Key-----",
+    "-----begin pgp private key block-----",
+]
+
+
+@pytest.mark.parametrize("header", OTHER_PEM_HEADERS)
+def test_pgp_and_any_case_private_keys_are_refused_by_default(header):
+    with pytest.raises(BootstrapError):
+        parse({"APP_SETTING": header + "\nsecret"})
+
+
+@pytest.mark.parametrize("header", OTHER_PEM_HEADERS)
+def test_the_opt_in_still_refuses_pgp_and_any_case_keys_under_another_name(header):
+    with pytest.raises(BootstrapError):
+        parse({NAME: PEM, "APP_SETTING": header + "\nsecret"}, {NAME})
