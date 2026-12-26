@@ -238,3 +238,11 @@ def test_the_opt_in_name_matches_exactly_not_case_insensitively(name):
 def test_the_opt_in_refuses_a_padded_or_any_case_managed_identity_reference(value):
     with pytest.raises(BootstrapError):
         parse({NAME: value}, {NAME})
+
+
+@pytest.mark.parametrize("name", ["app_setting", "App_Setting", "aPP_SETTING"])
+@pytest.mark.parametrize("allowed", [None, {NAME}])
+def test_a_lowercase_non_private_key_is_a_protocol_error(name, allowed):
+    with pytest.raises(BootstrapError) as error:
+        parse({name: "ok"}, allowed)
+    assert error.value.code == "protocol-error"
