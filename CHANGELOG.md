@@ -7,6 +7,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [5.4.5] - 2026-12-29
+
+### Fixed
+
+- Managed sign-in works against a Keycloak that computes its issuer from the request
+  host. When `KEYCLOAK_PUBLIC_SERVER_URL` names a different host than
+  `KEYCLOAK_SERVER_URL`, the token grant and the JWKS read send `X-Forwarded-Host`
+  and `X-Forwarded-Proto` for the public address, so Keycloak judges the assertion
+  against the public issuer and stamps that issuer on the token. The connection still
+  goes to `KEYCLOAK_SERVER_URL`, and the assertion audience and the token issuer check
+  still use the public issuer. One host, or no public URL, sends neither header.
+
 ## [5.4.4] - 2026-12-26
 
 ## [5.4.3] - 2026-12-26
