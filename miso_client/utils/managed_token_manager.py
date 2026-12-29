@@ -78,6 +78,7 @@ class ManagedTokenManager:
                 status, body = await self.transport.json(
                     "POST",
                     self.config.token_endpoint,
+                    headers=self.config.public_forward_headers(),
                     data={
                         "grant_type": "client_credentials",
                         "client_id": self.client_id,

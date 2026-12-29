@@ -57,7 +57,11 @@ class Jwks:
 
 
 def verifier() -> ManagedTokenVerifier:
-    config = SimpleNamespace(issuer=ISSUER, jwks_endpoint="https://keycloak.test/certs")
+    config = SimpleNamespace(
+        issuer=ISSUER,
+        jwks_endpoint="https://keycloak.test/certs",
+        public_forward_headers=lambda: {},
+    )
     return ManagedTokenVerifier(cast(ManagedIdentityConfig, config), cast(ManagedHttp, Jwks()))
 
 

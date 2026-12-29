@@ -51,7 +51,9 @@ class ManagedTokenVerifier:
             if now - self._attempted_at < 30:
                 raise ManagedIdentityError("token_key_unavailable")
             self._attempted_at = now
-            status, body = await self.transport.json("GET", self.config.jwks_endpoint)
+            status, body = await self.transport.json(
+                "GET", self.config.jwks_endpoint, headers=self.config.public_forward_headers()
+            )
             if status != 200:
                 raise ManagedIdentityError("issuer_unavailable")
             self._keys = self._parse_keys(body)

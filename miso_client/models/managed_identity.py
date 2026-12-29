@@ -37,6 +37,21 @@ def trusted_url(value: str, allow_http: bool = False) -> str:
     return value.rstrip("/")
 
 
+_DEFAULT_PORTS = {"http": 80, "https": 443}
+
+
+def _url_host(value: str) -> str:
+    """The host[:port] a URL names, lowercase and without its scheme's default port."""
+    parsed = urlsplit(value)
+    host = (parsed.hostname or "").lower()
+    if ":" in host:
+        host = "[" + host + "]"
+    port = parsed.port
+    if port is None or port == _DEFAULT_PORTS.get(parsed.scheme.lower()):
+        return host
+    return host + ":" + str(port)
+
+
 class ManagedIdentityConfig(BaseModel):
     """Select app-owned signing explicitly; absence preserves legacy authentication.
 
@@ -106,6 +121,25 @@ class ManagedIdentityConfig(BaseModel):
         """Configured Keycloak verification-key endpoint."""
         base = trusted_url(self.server_url, self.internal_http_allowed)
         return base + self.realm_path + "/protocol/openid-connect/certs"
+
+    def public_forward_headers(self) -> Dict[str, str]:
+        """Name the public Keycloak host on the internal grant and JWKS calls.
+
+        Keycloak behind a proxy that trusts forwarded headers stamps its issuer from the host a
+        request names. When the public and internal hosts differ, the pair names the public host
+        (lowercase, without its scheme's default port) and scheme, so the issuer Keycloak stamps
+        is the public one the assertion audience and the token check use. The connection itself
+        stays on server_url. One host, or no public URL, sends nothing.
+        """
+        if not self.public_server_url:
+            return {}
+        public = _url_host(self.public_server_url)
+        if public == _url_host(self.server_url):
+            return {}
+        return {
+            "X-Forwarded-Host": public,
+            "X-Forwarded-Proto": urlsplit(self.public_server_url).scheme.lower(),
+        }
 
 
 class PolicyApplication(BaseModel):
