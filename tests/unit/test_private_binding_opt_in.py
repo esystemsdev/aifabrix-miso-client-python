@@ -12,6 +12,7 @@ from types import SimpleNamespace
 import pytest
 
 from miso_client.models.bootstrap import BootstrapError
+from miso_client.models.config import ManagedIdentityConfig, MisoClientConfig
 from miso_client.utils import bootstrap, bootstrap_snapshot
 from miso_client.utils.bootstrap_runtime import SecretsRuntime
 from miso_client.utils.bootstrap_snapshot import parse_managed_snapshot
@@ -121,7 +122,16 @@ async def test_init_hands_the_opt_in_to_the_signed_config_runtime(monkeypatch):
         raise Stop()
 
     monkeypatch.setattr(bootstrap, "SecretsRuntime", runtime)
-    config = SimpleNamespace(signing_identity=object(), client_id="client")
+    config = MisoClientConfig(
+        controller_url="https://controller.example.test",
+        client_id="client",
+        managed_identity=ManagedIdentityConfig(
+            application_key="dataplane",
+            server_url="https://keycloak.example.test",
+            realm="miso",
+            controller_audience="miso-controller",
+        ),
+    )
     with pytest.raises(Stop):
         await bootstrap.init_secrets(config=config, allowed_private_bindings=[NAME])
     assert seen.get("allowed_private_bindings") == frozenset({NAME})
