@@ -89,7 +89,7 @@ function propertyPath(value) {
   if (typeof value !== 'string' || value.length === 0) fail('check path must be a string or array');
   return value.split('.').flatMap((part) => {
     const result = [];
-    const matcher = /([^\[\]]+)|\[(\d+)\]/g;
+    const matcher = /([^[\]]+)|\[(\d+)\]/g;
     for (const match of part.matchAll(matcher)) result.push(match[1] ?? Number(match[2]));
     return result;
   });
