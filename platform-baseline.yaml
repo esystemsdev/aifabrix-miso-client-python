@@ -32,12 +32,12 @@ platform:
   lockfileVersion: "9.0"
   minimumReleaseAge: 4320
   parsers:
-    yamlDefault: "^4.3.2"
+    yamlDefault: "^4.3.3"
     yamlMori: "^5.4.2"
     toml: "1.9.1"
   dependencies:
     axios: "^1.20.0"
-    axiosOverride: "1.20.0"
+    axiosOverride: "1.21.0"
     azureIdentity: "^4.13.0"
   actions:
     checkout: "v6"
@@ -135,7 +135,7 @@ profiles:
       - { id: root-types, file: package.json, format: json, path: devDependencies.@types/node, operator: sameMajorFloor, expectedFrom: platform.node.typesCurrent }
       - { id: server-types, file: server/package.json, format: json, path: devDependencies.@types/node, operator: sameMajorFloor, expectedFrom: platform.node.typesCurrent }
       - { id: sdk-axios, file: package.json, format: json, path: dependencies.axios, expectedFrom: platform.dependencies.axios }
-      - { id: root-minimatch-override, file: pnpm-workspace.yaml, format: yaml, path: overrides.minimatch, expected: "9.0.7" }
+      - { id: root-minimatch-override, file: pnpm-workspace.yaml, format: yaml, path: overrides.minimatch, expected: "11.0.8" }
       - { id: server-minimatch-override, file: server/pnpm-workspace.yaml, format: yaml, path: overrides.minimatch, expected: "9.0.7" }
       - { id: yaml-parser, file: package.json, format: json, path: devDependencies.js-yaml, expectedFrom: platform.parsers.yamlDefault }
       - { id: release-age, file: pnpm-workspace.yaml, format: yaml, path: minimumReleaseAge, expectedFrom: platform.minimumReleaseAge }
@@ -321,6 +321,7 @@ profiles:
               make ui-typecheck
               make ui-test
               make ui-build
+              make ui-bundle-budget
       - { id: ci-security-needs-current, file: .github/workflows/enterprise-deployment.yml, format: yaml, path: jobs.security-scan.needs, expected: test }
       - { id: ci-docker-needs-current, file: .github/workflows/enterprise-deployment.yml, format: yaml, path: jobs.docker-test.needs, expected: test }
       - { id: ci-python-current-scoped, file: .github/workflows/enterprise-deployment.yml, format: yaml, path: "jobs.test.steps[1].with.python-version", expected: "3.14" }
